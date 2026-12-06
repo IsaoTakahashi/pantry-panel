@@ -26,7 +26,7 @@
 | Realtime | Supabase Realtime（Frontend が直接購読） |
 | 認証 | Supabase Auth（Google OAuth） |
 
-詳細は `.claude/rules/` および `specs/features.md` を参照。
+詳細は `specs/features.md` と `.claude/rules/overview.md` を参照。
 
 ## 開発フロー
 
@@ -95,8 +95,7 @@ ECR Console で過去の sha タグから戻したいものを選ぶ。
 - `specs/features.md` — Phase 別の機能ロードマップ・実装状況
 - `specs/old-product.md` — 旧製品仕様（参照元）
 - `.claude/rules/overview.md` — アーキテクチャ全体像
-- `.claude/rules/backend.md` — Go / Lambda 関連
-- `.claude/rules/frontend.md` — Next.js / Vercel 関連
+- `docs/operations.md` — Vercel / Supabase / Lambda の運用手順
 - `openspec/changes/` — 進行中の変更提案
 - `openspec/changes/archive/` — 過去の変更履歴
 

@@ -13,7 +13,7 @@ description: 実装完了後の変更差分をレビューし、ユーザーが�
 ## project固有の差分
 
 - レビュー対象は基本的にfeatureブランチ全体の差分（`git diff main...HEAD` 相当）とする
-- レビューのタイミングは、ローカルE2E確認（UIコンポーネント変更時は必須の `cd frontend && npx playwright test`）の後、CI確認（`gh pr checks --watch`）の前に行う（`.claude/rules/general.md` の開発フロー表を参照）
+- レビューのタイミングは、ローカルE2E確認（UIコンポーネント変更時は必須の `cd frontend && npx playwright test`）の後、CI確認（`gh pr checks --watch`）の前に行う（`pantry-panel-workflow` skill を参照）
 - 指摘事項の中でテスト設計スコープの見直しが必要と判断された場合は、`test-design` agentが参照する `specs/testing-decision-log.md` への追記をユーザーに提案する
 
 ## やらないこと
