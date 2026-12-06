@@ -32,6 +32,13 @@ jobs:
               - 'backend/**'
               - '.github/workflows/ci.yml'
 
+  doc-links:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Cited doc paths exist
+        run: scripts/check-doc-links.sh
+
   frontend:
     needs: changes
     if: github.event_name == 'push' || needs.changes.outputs.frontend == 'true'

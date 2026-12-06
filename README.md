@@ -68,7 +68,6 @@ go run .
 | `.github/workflows/e2e-preview.yml` | PR (main 向け) | Playwright E2E（Preview: Vercel Preview URL、外部 API 実使用） |
 | `.github/workflows/deploy-backend.yml` | push to main (`backend/**`) / workflow_dispatch | OIDC で AWS 認証 → ECR ビルド/プッシュ → Lambda 更新 → smoke test |
 | `.github/workflows/preview-backend.yml` | PR / workflow_dispatch | PR 専用 preview Lambda にデプロイして動作確認 |
-| `.github/workflows/keep-warm.yml` | schedule (10 分ごと) | Lambda コールドスタート抑制のため `/health` を定期 ping |
 | Frontend deploy | Vercel が GitHub 連携で自動 (main push) | — |
 
 ### Backend ロールバック手順
