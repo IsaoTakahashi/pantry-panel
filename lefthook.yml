@@ -9,3 +9,8 @@ pre-commit:
       root: "backend/"
       glob: "*.go"
       run: golangci-lint run ./...
+
+commit-msg:
+  commands:
+    subject:
+      run: scripts/check-commit-msg.sh {1}
