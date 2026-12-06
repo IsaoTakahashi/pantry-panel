@@ -12,7 +12,7 @@ test.describe("ヘルスチェック", () => {
     // its code frame contains "cookieStore = " / "cookies();", both of which
     // a non-exact getByText("ok") also matches (they contain "ok"),
     // occasionally causing a strict-mode violation. See
-    // .claude/rules/testing.md 2026-09-11 entry and the design doc's
+    // specs/testing-strategy.md 2026-09-11 entry and the design doc's
     // 既存E2Eへの影響 addendum for the full investigation.
     await expect(page.getByText("ok", { exact: true })).toBeVisible();
     await expect(page.getByText("connected", { exact: true })).toBeVisible();

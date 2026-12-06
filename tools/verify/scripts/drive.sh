@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Drive journeys with Playwright against the launched instance and save evidence.
-#   drive.sh <journey>...   journey = a file in .claude/skills/verify/journeys/
+#   drive.sh <journey>...   journey = a file in tools/verify/journeys/
 #                           (e.g. stock-crud.spec.ts) or an existing spec path
 #                           relative to frontend/ (e.g. e2e/filter.spec.ts)
 # Evidence: .verify-evidence/<run-id>/ (trace, screenshots, HTML report, logs).

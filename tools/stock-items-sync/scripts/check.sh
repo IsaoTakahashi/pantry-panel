@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Model-check StockItemsSync under every config and compare with the expected
 # verdicts below. Exit 0 = every config matches its expectation.
-#   .claude/skills/stock-items-sync/scripts/check.sh
+#   tools/stock-items-sync/scripts/check.sh
 set -euo pipefail
 
 SKILL_DIR=$(cd "$(dirname "$0")/.." && pwd)
@@ -14,7 +14,7 @@ JAR="${XDG_CACHE_HOME:-$HOME/.cache}/pantry-panel-tla/tla2tools-$TLA_VERSION.jar
 
 # Expected verdict per config: pass = invariant holds for every behavior,
 # fail = TLC finds a counterexample. Current mirrors the code at the sync
-# commit in SKILL.md; its "fail" is the known finding, not a broken check.
+# commit; its "fail" is the known finding, not a broken check.
 EXPECT=(
   "Current:fail"
   "Fixed:pass"
@@ -23,7 +23,7 @@ EXPECT=(
 )
 
 # Code the model describes, and the commit at which the model was last
-# confirmed to match it. Keep in sync with "Coverage" in SKILL.md.
+# confirmed to match it. Keep in sync with "Coverage".
 SYNC_COMMIT=26b115f71464d32ab421ecc17de0e33708f98fea
 COVERED=(
   frontend/src/app/stock-items/useStockItems.ts
@@ -38,7 +38,7 @@ if ! git -C "$ROOT" diff --quiet "$SYNC_COMMIT" -- "${COVERED[@]}"; then
   drift=1
   echo "STALE covered code changed since sync commit ${SYNC_COMMIT:0:7}:"
   git -C "$ROOT" diff --stat "$SYNC_COMMIT" -- "${COVERED[@]}" | sed 's/^/        /'
-  echo "        Re-map the change onto the model (SKILL.md の「コードが変わったとき」) before trusting the verdicts below."
+  echo "        Re-map the change onto the model before trusting the verdicts below."
 fi
 
 if [ ! -f "$JAR" ]; then

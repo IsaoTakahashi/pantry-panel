@@ -1,7 +1,7 @@
 # Shared by launch.sh / doctor.sh / drive.sh / cleanup.sh. Source, don't execute.
 
 ROOT=$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --show-toplevel)
-SKILL_DIR="$ROOT/.claude/skills/verify"
+SKILL_DIR="$ROOT/tools/verify"
 STATE_DIR="${VERIFY_STATE_DIR:-${TMPDIR:-/tmp}/pantry-panel-verify}"
 EVIDENCE_ROOT="$ROOT/.verify-evidence"
 ENV_FILE="$ROOT/frontend/.env.e2e"
