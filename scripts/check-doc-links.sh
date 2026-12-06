@@ -9,6 +9,6 @@ while IFS=: read -r file line ref; do
   echo "$file:$line: missing $ref"; status=1
 done < <(git ls-files -- backend frontend .claude CLAUDE.md README.md specs/*.md openspec/specs \
            ':!openspec/changes/archive' ':!**/node_modules/**' ':!.claude/skills/playwright-cli' \
-         | xargs grep -noE '(openspec|specs|docs|\.claude)/[A-Za-z0-9_./-]+\.(md|ya?ml|json|sh)' 2>/dev/null \
+         | xargs grep -HnoE '(openspec|specs|docs|\.claude)/[A-Za-z0-9_./-]+\.(md|ya?ml|json|sh)' 2>/dev/null \
          | grep -v '<' | sort -u)
 exit $status
