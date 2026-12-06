@@ -25,6 +25,10 @@ Claude Code セッション内の `git commit` と `gh pr create` は、`PreTool
 - **WHEN** Claude Codeが`{issue番号}-{概要}`形式でないブランチ（`main`を含む）上で`git commit`を実行しようとする
 - **THEN** hookがexit code 2でコマンドを拒否し、Issueを作ってからブランチを切るよう促す
 
+#### Scenario: 存在しないIssue番号のブランチ
+- **WHEN** ブランチの番号が`0`、または`gh issue view`で「見つからない」と確定する番号である
+- **THEN** hookがexit code 2でコマンドを拒否する（`gh`が使えない・ネットワークに届かない場合はfail-open）
+
 #### Scenario: Closes記載のないPR作成
 - **WHEN** Claude Codeが本文に`Closes #N`を含まない`gh pr create`を実行しようとする（`--body-file`指定時は対象外）
 - **THEN** hookがexit code 2でコマンドを拒否する

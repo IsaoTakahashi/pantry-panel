@@ -18,6 +18,17 @@ case "$command" in
       deny "Blocked: commits must be on a '{issue}-{slug}' branch (current: '$branch').
 Create an issue first (gh issue create), then: git switch -c <issue-number>-<slug>"
     fi
+    issue="${branch%%-*}"
+    if [[ "$issue" =~ ^0+$ ]]; then
+      deny "Blocked: '$issue' is not an issue number. Create an issue (gh issue create) and use its number."
+    fi
+    # The issue must exist. Only a definite "not found" blocks; no gh / no network fails open.
+    if command -v gh >/dev/null 2>&1; then
+      err="$(cd "${CLAUDE_PROJECT_DIR:-.}" && gh issue view "$issue" --json number 2>&1 >/dev/null)"
+      if grep -q "Could not resolve to an issue" <<<"$err"; then
+        deny "Blocked: issue #$issue does not exist. Create it (gh issue create) and use its number."
+      fi
+    fi
     ;;
 esac
 
