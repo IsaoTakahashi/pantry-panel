@@ -43,6 +43,20 @@ jobs:
               );
             }
 
+            const commits = await github.paginate(github.rest.pulls.listCommits, {
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              pull_number: pr.number,
+            });
+            const debugCommits = commits
+              .map((c) => c.commit.message.split("\n")[0])
+              .filter((s) => /^(Revert ")?debug:/i.test(s));
+            if (debugCommits.length > 0) {
+              warnings.push(
+                `- 調査用の \`debug:\` コミット（またはその revert）が含まれています。本来の修正に統合するか取り除いてください: ${debugCommits.map((s) => `\`${s}\``).join(", ")}`
+              );
+            }
+
             if (warnings.length === 0) {
               console.log("No harness violations detected.");
               return;
@@ -51,7 +65,7 @@ jobs:
             const message = [
               "### Harness Check (advisory)",
               "",
-              "このPRについて、運用ルール（`.claude/rules/general.md`）への違反の可能性があります。",
+              "このPRについて、運用ルールへの違反の可能性があります。",
               "これは advisory なコメントであり、マージはブロックされません。",
               "",
               ...warnings,

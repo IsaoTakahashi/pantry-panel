@@ -164,7 +164,7 @@ func parseCORSAllowedOrigins(env string) []string {
 // newCORSMiddleware builds the CORS middleware used by the app. MaxAge is set to
 // 7200 seconds (2 hours), the effective cap Chromium-based browsers clamp to, so
 // browsers can cache preflight (OPTIONS) results instead of sending one before
-// every API call. See openspec/changes/cors-max-age/design.md for the rationale.
+// every API call. See openspec/changes/archive/2026-09-02-cors-max-age/design.md for the rationale.
 func newCORSMiddleware(matcher func(origin string) bool) echo.MiddlewareFunc {
 	return middleware.CORSWithConfig(middleware.CORSConfig{
 		UnsafeAllowOriginFunc: func(_ *echo.Context, origin string) (string, bool, error) {

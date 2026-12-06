@@ -32,6 +32,15 @@ jobs:
               - 'backend/**'
               - '.github/workflows/ci.yml'
 
+  repo-checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Cited doc paths exist
+        run: scripts/check-doc-links.sh
+      - name: git-guard hook behaves as specified
+        run: bash .claude/hooks/git-guard.test.sh
+
   frontend:
     needs: changes
     if: github.event_name == 'push' || needs.changes.outputs.frontend == 'true'

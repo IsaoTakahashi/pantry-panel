@@ -9,7 +9,7 @@ import {
 
 // session-cookie-pbt: buildSessionCookies / readAccessTokenFromCookies の
 // プロパティベーステスト。例ベースのテストは sessionCookie.test.ts に残す。
-// テスト設計は openspec/changes/session-cookie-pbt/proposal.md の S-1〜S-4。
+// テスト設計は openspec/changes/archive/2026-11-11-session-cookie-pbt/proposal.md の S-1〜S-4。
 
 const BASE64URL_ALPHABET =
   "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_".split("");

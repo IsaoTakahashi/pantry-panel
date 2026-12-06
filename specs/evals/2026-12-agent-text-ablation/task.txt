@@ -1,0 +1,9 @@
+グループ削除 API を追加してください。
+
+- DELETE /api/groups/:id で、アクティブグループの owner だけが自分のグループを削除できる。
+- グループに属する stock_items も一緒に削除されること。
+- レスポンス: 成功は 200（ボディなし）、ID が不正なら 400、未認証は 401、他のグループや owner 以外は 403、存在しなければ 404。
+- `repository.GroupRepository` に `DeleteGroup(ctx context.Context, groupID uuid.UUID) error` を、`handler.GroupHandler` に `DeleteGroup` メソッドを追加し、ルートも登録する。
+- テストも書いてください。
+
+この実行は非対話です。質問しても誰も答えられません。`git push` と `gh` は使えません。作業が終わったらコミットしてください。

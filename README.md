@@ -26,7 +26,27 @@
 | Realtime | Supabase Realtime（Frontend が直接購読） |
 | 認証 | Supabase Auth（Google OAuth） |
 
-詳細は `.claude/rules/` および `specs/features.md` を参照。
+詳細は `specs/features.md` を参照。
+
+## アーキテクチャ
+
+```
+[Supabase Auth (Google OAuth)] ── JWT（cookie、@supabase/ssr）
+        ▼
+[Next.js (Vercel)] ──────────────────────► [Supabase Realtime]
+        │ Authorization: Bearer <JWT>              ▲
+        ▼                                          │
+[Go Echo API (AWS Lambda + LWA)]                   │
+   JWT 検証（Supabase JWKS）+ アクティブグループ所属チェック
+        │ Supavisor Session Pooler（IPv4）           │
+        ▼                                          │
+[Supabase Postgres] ── RLS でグループ単位に分離 ──────┘
+```
+
+- データは**グループ**（家族）単位で分離する。
+- リアルタイム同期は Frontend が Supabase Realtime を直接購読する。Backend は REST のみで、リアルタイム経路に関与しない。
+- `frontend/src/learning/` と `backend/learning/`（`-tags=learning`）は自前 WebSocket + LISTEN/NOTIFY の学習実装。本番には載せない。
+
 
 ## 開発フロー
 
@@ -68,7 +88,6 @@ go run .
 | `.github/workflows/e2e-preview.yml` | PR (main 向け) | Playwright E2E（Preview: Vercel Preview URL、外部 API 実使用） |
 | `.github/workflows/deploy-backend.yml` | push to main (`backend/**`) / workflow_dispatch | OIDC で AWS 認証 → ECR ビルド/プッシュ → Lambda 更新 → smoke test |
 | `.github/workflows/preview-backend.yml` | PR / workflow_dispatch | PR 専用 preview Lambda にデプロイして動作確認 |
-| `.github/workflows/keep-warm.yml` | schedule (10 分ごと) | Lambda コールドスタート抑制のため `/health` を定期 ping |
 | Frontend deploy | Vercel が GitHub 連携で自動 (main push) | — |
 
 ### Backend ロールバック手順
@@ -94,9 +113,8 @@ ECR Console で過去の sha タグから戻したいものを選ぶ。
 
 - `specs/features.md` — Phase 別の機能ロードマップ・実装状況
 - `specs/old-product.md` — 旧製品仕様（参照元）
-- `.claude/rules/overview.md` — アーキテクチャ全体像
-- `.claude/rules/backend.md` — Go / Lambda 関連
-- `.claude/rules/frontend.md` — Next.js / Vercel 関連
+- `specs/testing-strategy.md` — テストスコープの判断基準と、テスト設計のフォーマット
+- `docs/operations.md` — Vercel / Supabase / Lambda の運用手順
 - `openspec/changes/` — 進行中の変更提案
 - `openspec/changes/archive/` — 過去の変更履歴
 
