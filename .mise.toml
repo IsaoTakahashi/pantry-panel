@@ -1,6 +1,6 @@
 [tools]
 node = "26"
-go = "1.27.4"
+go = "1.27.5"
 golangci-lint = "2"
 lefthook = "latest"
 java = "temurin-25.0.5.1+2.0.LTS"
