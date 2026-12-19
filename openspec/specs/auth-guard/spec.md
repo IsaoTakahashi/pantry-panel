@@ -1,7 +1,7 @@
 # auth-guard Specification
 
 ## Purpose
-認証済みユーザーのみが保護されたページ配下のコンテンツにアクセスできるようにする認証ゲートコンポーネント。`session`・確定 `group`・SSR/localStorage由来の推測グループID `initialGroupId`・サーバー検証済みの `initialAuthenticated` の状態に応じてレンダー可否とリダイレクト先(`/login`, `/no-group`)を判断する。
+認証済みユーザーのみが保護されたページ配下のコンテンツにアクセスできるようにする認証ゲートコンポーネント。`session`・確定 `group`・SSR/localStorage由来の推測グループID `initialGroupId`・サーバーがセッション cookie から判定した `initialAuthenticated` の状態に応じてレンダー可否とリダイレクト先(`/login`, `/no-group`)を判断する。
 
 ## Requirements
 

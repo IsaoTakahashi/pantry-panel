@@ -1,7 +1,7 @@
 # ssr-session-auth Specification
 
 ## Purpose
-`@supabase/ssr` による cookie ベースのセッション管理を提供する。ブラウザの `localStorage` ではなく cookie にセッションを保存することで、Server Component や Route Handler などサーバー側の経路からも認証状態を判断できるようにする。`middleware.ts` が全リクエストでセッション cookie のリフレッシュを試み（失敗時は fail open）、未ログイン時には保護ルートから `/login` へサーバー側でリダイレクトする。また、OAuth サインインフローを標準の PKCE + コールバックルート方式（`/auth/callback`）に置き換え、認可コードのセッション交換をサーバー側で行い cookie に書き込む契約を定義する。
+`@supabase/ssr` による cookie ベースのセッション管理を提供する。ブラウザの `localStorage` ではなく cookie にセッションを保存することで、Server Component や Route Handler などサーバー側の経路からも認証状態を判断できるようにする。`middleware.ts` が `/stock-items` を除く全リクエストでセッション cookie のリフレッシュを試み（失敗時は fail open）、未ログイン時には保護ルートから `/login` へサーバー側でリダイレクトする（`/stock-items` ではルーティングのリダイレクト規則が担い、トークンの更新はクライアントが行う）。また、OAuth サインインフローを標準の PKCE + コールバックルート方式（`/auth/callback`）に置き換え、認可コードのセッション交換をサーバー側で行い cookie に書き込む契約を定義する。
 
 ## Requirements
 
