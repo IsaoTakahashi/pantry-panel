@@ -12,5 +12,5 @@
 ## 3. 本番での確認（マージ後）
 
 - [ ] 3.1 ユーザーが Vercel の管理画面で Speed Insights を有効にする
-- [ ] 3.2 本番で `/stock-items` を開き、`/_vercel/speed-insights/script.js` の読み込みと `/_vercel/speed-insights/vitals` への送信が、Service Worker のキャッシュを通らずに 2xx で返ることを確認する（S-3・S-4）
+- [ ] 3.2 本番で `/stock-items` を開き、`/_vercel/speed-insights/script.js` の読み込みと `/_vercel/speed-insights/vitals` への送信が、Service Worker のキャッシュを通らずに 2xx で返ることを確認する（S-3・S-4）。あわせて、これらのレスポンスに `Server-Timing: claims;dur=...` が付いていないかを見る。付いていれば middleware が送信のたびに動いているので、matcher から `_vercel` を外す別 Issue を作る
 - [ ] 3.3 数時間〜1 日後、Vercel の Speed Insights 画面でルート `/stock-items` にデータが入っていることを確認する（S-3）
