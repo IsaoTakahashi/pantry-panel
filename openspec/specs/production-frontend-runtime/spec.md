@@ -2,7 +2,9 @@
 
 ## Purpose
 TBD - created by archiving change phase2-5c-vercel-frontend-deploy. Update Purpose after archive.
+
 ## Requirements
+
 ### Requirement: Frontend は NEXT_PUBLIC_API_BASE_URL で API ベース URL を切り替える
 Frontend は `NEXT_PUBLIC_API_BASE_URL` 環境変数を読み取り、すべての API 呼び出しのベース URL に使用する SHALL。未設定時は `http://localhost:8080` を使用する MUST。
 
@@ -86,3 +88,14 @@ Frontendのserverless function（Node.jsランタイムで実行されるペー�
 - **WHEN** `/stock-items` や `/api/health` など、Node.js serverless functionがサーバーサイドでSupabase・Go Lambdaへのネットワーク呼び出しを行うルートにリクエストが届く
 - **THEN** レスポンスの `x-vercel-id` ヘッダーに含まれる実行リージョンが `hnd1` である
 
+### Requirement: 本番の実ユーザーの表示性能を記録する
+
+Frontend は本番環境で、実ユーザーのページ表示の Web Vitals（LCP・FCP・TTFB・INP・CLS）を、ページ（ルート）ごとに Vercel Speed Insights に記録する SHALL。計測用のスクリプトは在庫一覧の初期 HTML の描画を妨げてはならない MUST NOT（ページの読み込み後に非同期で読み込む）。
+
+#### Scenario: 在庫一覧の表示性能が記録される
+- **WHEN** ログイン済みのユーザーが本番環境で `/stock-items` を開く
+- **THEN** そのページ表示の Web Vitals が `/stock-items` のルートとして Vercel Speed Insights に送信される
+
+#### Scenario: 計測用スクリプトが初期表示を妨げない
+- **WHEN** `/stock-items` の初期 HTML が JavaScript 無効の状態で読み込まれる
+- **THEN** 在庫一覧は今までどおり初期 HTML だけで表示される
