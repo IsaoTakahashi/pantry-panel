@@ -10,7 +10,7 @@
 - 古い在庫を表示中は、ヘッダーの小さなバッジ（スピナーと「◯分前」）、ヘッダー直下の細い読み込みバー、一覧の減光で示す。画面側の在庫取得で最新が届いたら消す。圏外で取得できない間は出し続ける
 - 古い在庫を表示したら、Realtime の接続を待たずにすぐ最新の在庫を取りに行く
 - サインアウト、ユーザーの交代、グループの切り替えのときに、保存した `/stock-items` の HTML を消す
-- 最新の取得が認証・所属の理由で拒否されたら（401/403、または裏の HTML 取得がログイン画面・グループなし画面への転送になる）、保存した HTML を消し、ログイン画面またはグループなし画面へ移す
+- 最新の取得が認証・所属の理由で拒否されたら（トークンを更新しても続く 401、403、または裏の HTML 取得がログイン画面・グループなし画面への転送になる）、保存した HTML を消す。401 はログイン画面へ移し、403 の移動は所属の確定結果で AuthGuard に任せる（所属が残るなら移さない）
 - デプロイ時にはキャッシュを消さない（既存の precache とチャンク読み込み失敗時の自己回復に任せる）
 
 ## Capabilities
@@ -83,7 +83,8 @@
 | S-8 | 最新が届くと一覧が置き換わり印が消える | - | Frontend Unit |
 | S-9 | Realtime の接続を待たずに取得する | - | Frontend Unit |
 | S-10 | 圏外では古い一覧と印が残る | - | Frontend Unit |
-| S-11 | 所属を外されたユーザーは保存済みの一覧を消されて移動する | - | Frontend Unit |
+| S-11 | 所属を外されたユーザーは保存済みの一覧を消され、所属が残れば別グループの在庫に切り替わる | - | Frontend Unit |
+| S-11b | 更新すれば通る 401 ではサインアウトしない | - | Frontend Unit |
 | S-12 | 認証が失効したユーザーはログイン画面へ移る | - / SW | Frontend Unit + E2E（sw） |
 | S-13 | サインアウト後に別ユーザーでログインしても前の在庫は出ない | - | Frontend Unit |
 | S-14 | グループを切り替えた後は前のグループの在庫は出ない | - | Frontend Unit |
@@ -244,28 +245,42 @@
 
 ---
 
-#### S-11: 所属を外されたユーザーは保存済みの一覧を消されて移動する
+#### S-11: 所属を外されたユーザーは保存済みの一覧を消され、所属が残れば別グループの在庫に切り替わる
 **Given:** 古い在庫を表示し、保存済みの `/stock-items` がある
 **When:** 取得が `HttpError(403)` になる
-**Then:** `pantry-stock-items-page` のエントリが消え、`/no-group` へ移る
+**Then:** `pantry-stock-items-page` のエントリが消える。この取得では画面を移さない。所属がゼロなら AuthGuard が `/no-group` へ移し、所属が残れば確定したグループの在庫に切り替わる
 
 | スコープ | 検証観点 | 備考 |
 |---------|---------|------|
-| Frontend Unit | 偽の CacheStorage で保存が消えたこと、`router.push` か `router.replace` が `/no-group` で呼ばれたこと | `StockItemsClient.stale.test.tsx` |
+| Frontend Unit | 偽の CacheStorage で保存が消え、`/no-group` への移動もサインアウトも起きない（`StockItemsClient.stale.test.tsx`）。403 の後に別グループが確定するとその在庫に切り替わり印が消える（`useStockItems.stale.test.ts`） | 所属ゼロでの `/no-group` 移動は AuthGuard の既存テスト |
 
 **E2E判定:** No
 **理由:** 403 を返す相手を E2E で用意するには backend が要る。分岐は単体で確かめられる。
 
 ---
 
+#### S-11b: 更新すれば通る 401 ではサインアウトしない
+**Given:** 古い在庫を表示し、保存済みの `/stock-items` がある
+**When:** 取得が `HttpError(401)` になり、トークンの更新後の取得は成功する
+**Then:** サインアウトせず、一覧が最新に置き換わり印が消える。保存は消えない
+
+| スコープ | 検証観点 | 備考 |
+|---------|---------|------|
+| Frontend Unit | 新しいトークンで 1 回だけ取り直す、置き換わる、`signOut` が呼ばれない | `useStockItems.stale.test.ts`、`StockItemsClient.stale.test.tsx` |
+
+**E2E判定:** No
+**理由:** 401 を返す相手を E2E で用意するには backend が要る。
+
+---
+
 #### S-12: 認証が失効したユーザーはログイン画面へ移る
 **Given:** 古い在庫を表示し、保存済みの `/stock-items` がある
-**When:** 取得が `HttpError(401)` になる（または裏の HTML の取り直しが `/login`・`/auth/clear-session` への転送になる）
+**When:** 取得が `HttpError(401)` になり、トークンの更新後も 401 になる（更新できない場合を含む）。または裏の HTML の取り直しが `/login`・`/auth/clear-session` への転送になる
 **Then:** 保存が消え、ログイン画面へ移る
 
 | スコープ | 検証観点 | 備考 |
 |---------|---------|------|
-| Frontend Unit | 保存が消え、`signOut` が呼ばれるか `/login` へ移る | `StockItemsClient.stale.test.tsx` |
+| Frontend Unit | 更新後も 401 なら保存が消え `signOut` が呼ばれる。更新できなければ取り直さず同様 | `StockItemsClient.stale.test.tsx` |
 | Frontend Unit / E2E sw | 裏の取り直しが転送なら SW が保存を消す | S-4 と同じテスト |
 
 **E2E判定:** Yes（SW 側の転送のみ）
