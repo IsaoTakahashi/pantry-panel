@@ -7,7 +7,7 @@
 - `useStockItems` に、変更の失敗だけを表す `mutationError` と、それを消す `dismissMutationError` を足す。`error` は一覧の取得の失敗だけに使う
 - 上の 5 つのハンドラは、失敗すると操作ごとの日本語メッセージを `mutationError` に入れ、成功すると消す
 - `StockItemsClient` は、`mutationError` があるとき一覧の上に帯（`role="alert"`、× で閉じる）を出し、一覧は表示したままにする
-- `handleSave`（#377 で直す）と `handleCreate`（作成モーダルに投げる）は変えない
+- `handleSave` と `handleCreate`（どちらもモーダルに投げる。`handleSave` は #377 で対応済み）は変えない
 
 ## Capabilities
 
@@ -25,7 +25,7 @@
 - `frontend/src/app/stock-items/useStockItems.ts`（5 つのハンドラの catch、新しい state）
 - `frontend/src/app/stock-items/StockItemsClient.tsx`（帯の表示）
 - `useStockItems.test.ts` / `useStockItems.mutation.test.ts` の、失敗時に `error` がセットされることを確かめるテストを新しい振る舞いに合わせる
-- #377 と同じ spec 要件（`stock-items-client-hook`）を書き換えるので、後にマージする側で衝突を解消する
+- #377（#380 でマージ済み）と同じ spec 要件を書き換えるため、その内容（`handleSave` は投げる）を含めた
 
 ## ユーザーシナリオとテスト設計
 

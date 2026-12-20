@@ -1,7 +1,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: 全 CRUD ハンドラがエラーを error state に反映する
-`handleToggleWantToBuy`, `handleConfirmDelete`, `handleImageSelect`, `handleRenameGroup`, `handleCreateNewGroup` は、API 呼び出しが失敗したときに `error` state を変えず、操作ごとのメッセージを `mutationError` state にセットする SHALL。メッセージは次のとおりとする: `handleToggleWantToBuy` は「買いたいの切り替えに失敗しました」、`handleConfirmDelete` は「削除できませんでした」、`handleImageSelect` は「画像を変更できませんでした」、`handleRenameGroup` は「グループ名を変更できませんでした」、`handleCreateNewGroup` は「グループを作成できませんでした」。これらのハンドラは成功時に `mutationError` を null に戻す MUST。`dismissMutationError` は `mutationError` を null に戻す MUST。一覧の取得の成功は `mutationError` を変えない MUST。`handleSave` は API 呼び出しが失敗したときに `error` state をセットし、成功時に `setError(null)` でクリアする SHALL。`handleCreate` は失敗を `error` state にせず呼び出し元（作成モーダル）へ投げる MUST。
+`handleToggleWantToBuy`, `handleConfirmDelete`, `handleImageSelect`, `handleRenameGroup`, `handleCreateNewGroup` は、API 呼び出しが失敗したときに `error` state を変えず、操作ごとのメッセージを `mutationError` state にセットする SHALL。メッセージは次のとおりとする: `handleToggleWantToBuy` は「買いたいの切り替えに失敗しました」、`handleConfirmDelete` は「削除できませんでした」、`handleImageSelect` は「画像を変更できませんでした」、`handleRenameGroup` は「グループ名を変更できませんでした」、`handleCreateNewGroup` は「グループを作成できませんでした」。これらのハンドラは成功時に `mutationError` を null に戻す MUST。`dismissMutationError` は `mutationError` を null に戻す MUST。一覧の取得の成功は `mutationError` を変えない MUST。`handleCreate` と `handleSave` は失敗を `error` state にせず呼び出し元（作成モーダル・編集モーダル）へ投げる MUST。`handleSave` は成功時に `setError(null)` でエラーをクリアする MUST。
 
 #### Scenario: handleCreate が API エラーで error をセットする
 - **WHEN** `handleCreate` が呼ばれ、`createStockItem` が例外を投げる
@@ -39,3 +39,9 @@
 - **GIVEN** `mutationError` がセットされている
 - **WHEN** Realtime の通知などで一覧を取り直し、取得が成功する
 - **THEN** `mutationError` は変化しない
+
+#### Scenario: handleSave が API エラーを呼び出し元に投げる
+- **WHEN** `handleSave` が呼ばれ、`updateStockItem` が例外を投げる
+- **THEN** 例外が呼び出し元に投げられる
+- **AND** `error` state はセットされない
+- **AND** `items` は変化しない
