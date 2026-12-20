@@ -80,18 +80,11 @@ export function useStockItems(
   accessToken: string | undefined,
   // 書き込み系ハンドラ（handleCreate / handleSave / handleToggleWantToBuy /
   // handleConfirmDelete / handleImageSelect / handleRenameGroup）は全て
-  // effectiveGroupId（groupsのconfirmed値、または未確定のフォールバック値
-  // ——AuthContext の initialGroupId。SSRのcookieまたはlocalStorage由来）を
-  // 使う。これが安全なのは現状
-  // frontend/src/app/stock-items/StockItemsClient.tsx（110行目付近）が
-  // group 未確定の間スケルトンを表示し操作可能な UI を一切レンダーしないため
-  // （ただし initialItems が非nullの場合はスケルトンをスキップする——Issue
-  // #182。この場合も items 一覧は表示されるが、書き込み系UIそのものは
-  // AuthGuard の children ゲート後に描画される点は変わらず、group が未確定な
-  // 間は StockItemsClient 側の isGroupConfirmed ガードが書き込みハンドラの
-  // 到達を引き続き防ぐ）、未確定 id で書き込みハンドラが呼ばれること自体が
-  // 起こり得ないから。StockItemsClient がそのゲートを外す/変更する場合は、
-  // この前提が崩れないかここを再確認すること。
+  // effectiveGroupId（確定した所属グループ、または未確定の間の推測値
+  // ——AuthContext の initialGroupId。SSRのcookieまたはlocalStorage由来）へ
+  // 書き込みを送る。所属が未確定でも操作は止めない。書き込みの可否はバック
+  // エンドの所属確認で決まり（#182 以降の挙動）、拒否（403）されたら
+  // refreshGroup で所属を取り直す。
   effectiveGroupId: string | undefined,
   refreshGroup: () => Promise<void>,
   isGroupConfirmed: boolean,
@@ -220,6 +213,7 @@ export function useStockItems(
       if (!isAccessDenied(rejection)) return;
       // 拒否が確定したら古い表示の取り直しを止め、同じ消去・通知を繰り返さない。
       staleActiveRef.current = false;
+      setStaleAgeMs(null);
       await clearStockItemsPageCache();
       onAccessDeniedRef.current?.(rejection.status);
     },
@@ -325,6 +319,11 @@ export function useStockItems(
           // ため、後で同じ id が確定した際に一度だけ再試行できるよう記録しておく
           // （下の retry effect 参照）。
           speculativeFailureRef.current = effectiveGroupId;
+          // 403 は、推測グループがもう所属でない合図でもある。所属を取り直せば、
+          // 所属なしなら /no-group へ移り、確定すれば上の再試行が走る。
+          if (isAccessDenied(err) && err.status === 403) {
+            onAccessDeniedRef.current?.(403);
+          }
         }
       })
       .finally(() => {

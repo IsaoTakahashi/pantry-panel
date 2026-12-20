@@ -103,7 +103,9 @@ export default function StockItemsClient({
     {
       renderedAt,
       onAccessDenied: (status) => {
+        // 403 は所属を取り直す合図。所属なしなら AuthGuard が /no-group へ移す。
         if (status === 401) void signOut();
+        else void refreshGroup();
       },
     },
   );

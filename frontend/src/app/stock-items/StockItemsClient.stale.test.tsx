@@ -66,11 +66,14 @@ vi.mock("@/components/AuthGuard", () => ({
   default: ({ children }: { children: React.ReactNode }) => <>{children}</>,
 }));
 
-const { mockSignOut, mockPush, mockReplace } = vi.hoisted(() => ({
-  mockSignOut: vi.fn(),
-  mockPush: vi.fn(),
-  mockReplace: vi.fn(),
-}));
+const { mockSignOut, mockPush, mockReplace, mockRefreshGroup, authOverrides } =
+  vi.hoisted(() => ({
+    mockSignOut: vi.fn(),
+    mockPush: vi.fn(),
+    mockReplace: vi.fn(),
+    mockRefreshGroup: vi.fn(),
+    authOverrides: {} as Record<string, unknown>,
+  }));
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: mockPush, replace: mockReplace }),
@@ -88,8 +91,9 @@ vi.mock("@/contexts/AuthContext", () => ({
     loading: false,
     signInWithGoogle: vi.fn(),
     signOut: mockSignOut,
-    refreshGroup: vi.fn(),
+    refreshGroup: mockRefreshGroup,
     switchGroup: vi.fn(),
+    ...authOverrides,
   }),
 }));
 
@@ -157,6 +161,7 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+  for (const key of Object.keys(authOverrides)) delete authOverrides[key];
   vi.unstubAllGlobals();
   vi.clearAllMocks();
 });
@@ -330,6 +335,41 @@ describe("StockItemsClient: 最新の取得が拒否されたとき", () => {
     expect(mockPush).not.toHaveBeenCalled();
     expect(mockReplace).not.toHaveBeenCalled();
     expect(mockSignOut).not.toHaveBeenCalled();
+  });
+
+  it("403 では印も消え、所属を取り直す（未確定の間に届いた拒否を行き止まりにしない）", async () => {
+    vi.mocked(fetchStockItems).mockRejectedValue(new HttpError(403));
+    renderCached(Date.now() - FIVE_MINUTES);
+
+    await waitFor(() => {
+      expect(mockRefreshGroup).toHaveBeenCalledTimes(1);
+    });
+    expect(staleBadge()).toBeNull();
+  });
+
+  it("401 では印も消える", async () => {
+    vi.mocked(fetchStockItems).mockRejectedValue(new HttpError(401));
+    vi.mocked(refreshAccessToken).mockResolvedValue({
+      kind: "refreshed",
+      token: "token-2",
+    });
+    renderCached(Date.now() - FIVE_MINUTES);
+
+    await waitFor(() => {
+      expect(mockSignOut).toHaveBeenCalledTimes(1);
+    });
+    expect(staleBadge()).toBeNull();
+    expect(mockRefreshGroup).not.toHaveBeenCalled();
+  });
+
+  it("所属が未確定の間の最初の取得（保存済みの一覧なし）が 403 でも、所属を取り直す", async () => {
+    Object.assign(authOverrides, { group: null, groupsUnconfirmed: true });
+    vi.mocked(fetchStockItems).mockRejectedValue(new HttpError(403));
+    render(<StockItemsClient initialItems={null} renderedAt={Date.now()} />);
+
+    await waitFor(() => {
+      expect(mockRefreshGroup).toHaveBeenCalledTimes(1);
+    });
   });
 
   it("認証が失効して 401 になり、トークンを更新しても 401 なら、保存済みの一覧を消してサインアウトする", async () => {
