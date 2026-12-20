@@ -16,6 +16,7 @@ import {
   setActiveGroupCookie,
 } from "@/lib/activeGroupCookie";
 import { fetchMyGroups } from "@/lib/authApi";
+import { clearStockItemsPageCache } from "@/lib/stockItemsPageCache";
 import { getSupabaseClient } from "@/lib/supabaseClient";
 import type { GroupInfo } from "@/types/group";
 
@@ -185,6 +186,10 @@ export function AuthProvider({
   }, [loadGroups]);
 
   const signInWithGoogle = async (next?: string) => {
+    // OAuth 後は /auth/callback から /stock-items へ直接移り、そのナビゲーションに
+    // Service Worker が保存済みの HTML で即答する。前のユーザーの一覧を出さない
+    // ため、OAuth へ移る前に消す。
+    await clearStockItemsPageCache();
     const client = await getSupabaseClient();
     if (!client) return;
     const destination = next ?? "/stock-items";
@@ -198,6 +203,7 @@ export function AuthProvider({
   };
 
   const signOut = async () => {
+    await clearStockItemsPageCache();
     const client = await getSupabaseClient();
     if (!client) return;
     await client.auth.signOut();
@@ -234,6 +240,7 @@ export function AuthProvider({
     (groupId: string) => {
       const target = groups.find((g) => g.groupId === groupId);
       if (!target) return;
+      void clearStockItemsPageCache();
       setGroup(target);
       setInitialGroupId(groupId);
       if (typeof window !== "undefined") {

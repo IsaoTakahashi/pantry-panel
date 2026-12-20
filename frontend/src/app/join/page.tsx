@@ -4,6 +4,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
 import { useAuth } from "@/contexts/AuthContext";
 import { acceptInvitation } from "@/lib/authApi";
+import { clearStockItemsPageCache } from "@/lib/stockItemsPageCache";
 
 type Status = "loading" | "accepting" | "success" | "error" | "invalid";
 
@@ -30,7 +31,9 @@ function JoinContent() {
     // セッションがある → 招待を承認する
     setStatus("accepting");
     acceptInvitation(token, session.access_token)
-      .then(() => {
+      .then(async () => {
+        // 別のグループに入ると、保存済みの一覧は前のグループのままになる。
+        await clearStockItemsPageCache();
         setStatus("success");
         router.push("/stock-items");
       })
