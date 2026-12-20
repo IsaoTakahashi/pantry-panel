@@ -4,6 +4,7 @@ import type React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import StockItemsClient from "@/app/stock-items/StockItemsClient";
 import { fetchStockItems, HttpError, updateStockItem } from "@/lib/api";
+import { refreshAccessToken } from "@/lib/supabaseClient";
 import { useStockItemsRealtime } from "@/lib/useStockItemsRealtime";
 import {
   createFakeCacheStorageWithSavedStockItems,
@@ -30,6 +31,11 @@ vi.mock("@/lib/api", async (importOriginal) => ({
   deleteStockItem: vi.fn(),
 }));
 vi.mock("@/lib/useStockItemsRealtime");
+vi.mock("@/lib/supabaseClient", () => ({
+  refreshAccessToken: vi.fn(),
+  getSupabaseClient: vi.fn(),
+  peekSupabaseClient: vi.fn(),
+}));
 vi.mock("framer-motion", () => {
   const div = ({
     children,
@@ -311,30 +317,48 @@ describe("StockItemsClient: 圏外で最新を取得できない間", () => {
 });
 
 describe("StockItemsClient: 最新の取得が拒否されたとき", () => {
-  it("所属を外されて 403 になると、保存済みの一覧を消してグループなし画面へ移る", async () => {
+  it("403 では保存済みの一覧を消すだけで、画面は移さない（グループなし画面への移動は AuthGuard に任せる）", async () => {
     vi.mocked(fetchStockItems).mockRejectedValue(new HttpError(403));
     renderCached(Date.now() - FIVE_MINUTES);
 
     await waitFor(() => {
-      expect(navigatedTo("/no-group")).toBe(true);
+      expect(storage.hasEntry("pantry-stock-items-page", "/stock-items")).toBe(
+        false,
+      );
+    });
+    expect(navigatedTo("/no-group")).toBe(false);
+    expect(mockPush).not.toHaveBeenCalled();
+    expect(mockReplace).not.toHaveBeenCalled();
+    expect(mockSignOut).not.toHaveBeenCalled();
+  });
+
+  it("認証が失効して 401 になり、トークンを更新しても 401 なら、保存済みの一覧を消してサインアウトする", async () => {
+    vi.mocked(fetchStockItems).mockRejectedValue(new HttpError(401));
+    vi.mocked(refreshAccessToken).mockResolvedValue("token-2");
+    renderCached(Date.now() - FIVE_MINUTES);
+
+    await waitFor(() => {
+      expect(mockSignOut).toHaveBeenCalledTimes(1);
     });
     expect(storage.hasEntry("pantry-stock-items-page", "/stock-items")).toBe(
       false,
     );
   });
 
-  it("認証が失効して 401 になると、保存済みの一覧を消してログイン画面へ移る", async () => {
-    vi.mocked(fetchStockItems).mockRejectedValue(new HttpError(401));
+  it("更新すれば通る 401 ではサインアウトせず、一覧が最新に置き換わり印が消える", async () => {
+    vi.mocked(fetchStockItems)
+      .mockRejectedValueOnce(new HttpError(401))
+      .mockResolvedValueOnce(latestItems);
+    vi.mocked(refreshAccessToken).mockResolvedValue("token-2");
     renderCached(Date.now() - FIVE_MINUTES);
 
-    // 既存のサインアウト経路（/login へ replace する）を使っても、直接移ってもよい
     await waitFor(() => {
-      expect(mockSignOut.mock.calls.length > 0 || navigatedTo("/login")).toBe(
-        true,
-      );
+      expect(screen.getByText("砂糖")).toBeInTheDocument();
     });
+    expect(staleBadge()).toBeNull();
+    expect(mockSignOut).not.toHaveBeenCalled();
     expect(storage.hasEntry("pantry-stock-items-page", "/stock-items")).toBe(
-      false,
+      true,
     );
   });
 });

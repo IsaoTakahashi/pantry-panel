@@ -8,6 +8,7 @@ import {
 } from "@/lib/api";
 import { createGroup, updateGroupName } from "@/lib/authApi";
 import { clearStockItemsPageCache } from "@/lib/stockItemsPageCache";
+import { refreshAccessToken } from "@/lib/supabaseClient";
 import { useStockItemsRealtime } from "@/lib/useStockItemsRealtime";
 import type { StockItem } from "@/types/stockItem";
 import { isSnapshotStale } from "./snapshotAge";
@@ -21,8 +22,10 @@ type Prefill = {
 type UseStockItemsOptions = {
   // 描画時刻（SSR）。渡すと、保存済み HTML など古い一覧の表示を判定する。
   renderedAt?: number;
-  // 古い一覧を表示中の取得が 401/403 で拒否されたとき、保存済みの一覧を消した
-  // 後で呼ばれる。
+  // 古い一覧を表示中の取得が拒否されたとき、保存済みの一覧を消した後で呼ばれる。
+  // 401 はトークン更新後の取得も 401 だったとき（または更新できなかったとき）。
+  // 403 での画面移動は AuthGuard が所属の確定結果から行うので、呼び出し側は
+  // 移動しなくてよい。
   onAccessDenied?: (status: 401 | 403) => void;
 };
 
@@ -66,6 +69,12 @@ type UseStockItemsReturn = {
   setIsModalOpen: (open: boolean) => void;
   setUrlModalOpen: (open: boolean) => void;
 };
+
+function isAccessDenied(
+  err: unknown,
+): err is HttpError & { status: 401 | 403 } {
+  return err instanceof HttpError && (err.status === 401 || err.status === 403);
+}
 
 export function useStockItems(
   accessToken: string | undefined,
@@ -140,24 +149,63 @@ export function useStockItems(
   const consumedInitialItemsRef = useRef(false);
 
   // 古さは render 中に現在時刻を読むと hydration が合わなくなるため、mount 後に
-  // 判定する。取得 effect も同じ判定結果を読む（宣言順に実行される）。
-  const staleOnMountRef = useRef(false);
+  // 判定する。取得 effect も同じ判定結果を読む（宣言順に実行される）。古い一覧を
+  // 表示している間（最新を反映するまで）true。取得の種類ではなくこの状態で、
+  // Loading にするか・失敗をページのエラーにするかを決める。
+  const staleActiveRef = useRef(false);
   useEffect(() => {
     const now = Date.now();
     const stale =
       initialItems !== null &&
       renderedAt !== undefined &&
       isSnapshotStale(renderedAt, now);
-    staleOnMountRef.current = stale;
+    staleActiveRef.current = stale;
     setStaleAgeMs(stale && renderedAt !== undefined ? now - renderedAt : null);
   }, [initialItems, renderedAt]);
 
   // 取得（メイン・Realtime の再取得・古い表示時の取得）は 1 本の連番で順序を
-  // 守る。応答時に自分が最新の番号でなければ捨てる（Issue #338, design D6）。
+  // 守る。応答時に、すでに反映した番号より古ければ捨てる（Issue #338, design D6）。
+  // 「最新に始めた取得」ではなく「最後に反映した番号」と比べるので、新しい取得が
+  // 未着のうちに古い取得が成功すれば反映される。
   const latestFetchRef = useRef(0);
+  const lastAppliedRef = useRef(0);
+
+  const applyFetched = useCallback((fetchId: number, data: StockItem[]) => {
+    if (fetchId < lastAppliedRef.current) return;
+    lastAppliedRef.current = fetchId;
+    staleActiveRef.current = false;
+    setItems(data);
+    setStaleAgeMs(null);
+  }, []);
 
   const onAccessDeniedRef = useRef(onAccessDenied);
   onAccessDeniedRef.current = onAccessDenied;
+
+  // 古い一覧を表示中の取得が失敗したときの扱い。認証・所属の拒否でなければ
+  // （圏外など）一覧と印を残し、ページ全体のエラーにしない。401 はトークンを
+  // 1 回更新して取り直し、通れば反映する。更新できない・更新後も 401・403 なら
+  // 保存済みの一覧を消す。
+  const handleStaleRejection = useCallback(
+    async (err: unknown, groupId: string): Promise<void> => {
+      let rejection = err;
+      if (isAccessDenied(rejection) && rejection.status === 401) {
+        const token = await refreshAccessToken();
+        if (token) {
+          const fetchId = ++latestFetchRef.current;
+          try {
+            applyFetched(fetchId, await fetchStockItems(token, groupId));
+            return;
+          } catch (retryErr) {
+            rejection = retryErr;
+          }
+        }
+      }
+      if (!isAccessDenied(rejection)) return;
+      await clearStockItemsPageCache();
+      onAccessDeniedRef.current?.(rejection.status);
+    },
+    [applyFetched],
+  );
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: retryTick is a deliberate re-run trigger only (bumped by the retry-trigger effect below) — its value is never read in the body, so Biome sees it as "unnecessary", but removing it would break the round-1 retry mechanism (Decision 2: effectiveGroupId alone must not force a re-run when unchanged).
   useEffect(() => {
@@ -181,16 +229,15 @@ export function useStockItems(
     // 初回だけそれを信頼して fetch をスキップする（一度消費したら以後は
     // 通常通り fetch する——effectiveGroupId が変わった場合も含む）。
     // 古い一覧なら信頼せず、マウント直後に最新を取得する。
-    let isStaleFetch = false;
     if (
       !consumedInitialItemsRef.current &&
       initialItems !== null &&
       effectiveGroupId
     ) {
       consumedInitialItemsRef.current = true;
-      if (!staleOnMountRef.current) return;
-      isStaleFetch = true;
+      if (!staleActiveRef.current) return;
     }
+    const isStaleFetch = staleActiveRef.current;
 
     // effectiveGroupId が実際に変わっていたら、古い id に対する失敗記録は無効。
     // 新しい id の結果でこの後上書きされる。
@@ -213,24 +260,16 @@ export function useStockItems(
         if (speculativeFailureRef.current === effectiveGroupId) {
           speculativeFailureRef.current = undefined;
         }
-        if (fetchId !== latestFetchRef.current) return;
-        setItems(data);
-        setStaleAgeMs(null);
+        applyFetched(fetchId, data);
       })
       .catch(async (err) => {
         if (cancelled) return;
         if (isStaleFetch) {
-          // 拒否（401/403）なら保存済みの一覧を消して移動する。圏外などは
-          // 一覧と印を残し、ページ全体のエラーにしない。
-          if (
-            err instanceof HttpError &&
-            (err.status === 401 || err.status === 403)
-          ) {
-            await clearStockItemsPageCache();
-            onAccessDeniedRef.current?.(err.status);
-          }
+          await handleStaleRejection(err, effectiveGroupId);
           return;
         }
+        // 新しい取得がすでに反映済みなら、この古い取得の失敗は見せない。
+        if (fetchId < lastAppliedRef.current) return;
         // cancelled が false ということは、この fetch を開始してから
         // effectiveGroupId が変わっていない（変われば cleanup で cancelled = true
         // になる）＝ここでの isGroupConfirmedRef.current は「今まさに失敗した、
@@ -260,7 +299,13 @@ export function useStockItems(
     return () => {
       cancelled = true;
     };
-  }, [accessToken, effectiveGroupId, retryTick]);
+  }, [
+    accessToken,
+    effectiveGroupId,
+    retryTick,
+    applyFetched,
+    handleStaleRejection,
+  ]);
 
   // レビュー指摘の修正: 推測フェーズで失敗した effectiveGroupId が、そのまま同じ id
   // で確定した場合に限り、一度だけ再フェッチを起こす。main fetch effect は
@@ -283,13 +328,9 @@ export function useStockItems(
   const handleRealtimeChange = useCallback(() => {
     const fetchId = ++latestFetchRef.current;
     fetchStockItems(accessToken, effectiveGroupId)
-      .then((data) => {
-        if (fetchId !== latestFetchRef.current) return;
-        setItems(data);
-        setStaleAgeMs(null);
-      })
+      .then((data) => applyFetched(fetchId, data))
       .catch(() => {});
-  }, [accessToken, effectiveGroupId]);
+  }, [accessToken, effectiveGroupId, applyFetched]);
 
   useStockItemsRealtime(handleRealtimeChange);
 

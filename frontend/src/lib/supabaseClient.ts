@@ -42,3 +42,11 @@ export function getSupabaseClient(): Promise<SupabaseClient | null> {
 export function peekSupabaseClient(): SupabaseClient | null | undefined {
   return _resolvedClient;
 }
+
+// セッションを更新して新しいアクセストークンを返す。更新できなければ null。
+export async function refreshAccessToken(): Promise<string | null> {
+  const client = await getSupabaseClient();
+  if (!client) return null;
+  const { data, error } = await client.auth.refreshSession();
+  return error ? null : (data.session?.access_token ?? null);
+}

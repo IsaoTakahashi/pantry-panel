@@ -2,7 +2,6 @@
 
 import { AnimatePresence, m } from "framer-motion";
 import dynamic from "next/dynamic";
-import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 import { MdLink, MdLogout } from "react-icons/md";
 import AuthGuard from "@/components/AuthGuard";
@@ -50,7 +49,6 @@ export default function StockItemsClient({
   // 判定と、Service Worker が保存してよい一覧の目印に使う。
   renderedAt: number;
 }) {
-  const router = useRouter();
   const {
     session,
     group,
@@ -103,8 +101,7 @@ export default function StockItemsClient({
     {
       renderedAt,
       onAccessDenied: (status) => {
-        if (status === 403) router.push("/no-group");
-        else void signOut();
+        if (status === 401) void signOut();
       },
     },
   );
