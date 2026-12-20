@@ -1,11 +1,18 @@
-import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { expect, test } from "@playwright/test";
-import { createChunks, stringToBase64URL } from "@supabase/ssr";
 import { createClient } from "@supabase/supabase-js";
+import {
+  AUTH_TOKEN_COOKIE,
+  buildStorageState,
+  expireAccessToken,
+  forgeSignature,
+  readAccessTokenExpFromCookies,
+  signInFreshSession,
+  withInvalidRefreshToken,
+} from "./fixtures/sessionStorageState";
 
-// Issue #182: middleware→layout→AuthContext→AuthGuard→useStockItems→page.tsx
+// Issue #182: layout→AuthContext→AuthGuard→useStockItems→page.tsx
 // の SSR 連鎖全体が正しく繋がっているかを検証する唯一のテスト。ここが無いと、
 // 実装がクライアントフェッチに静かにフォールバックし続けていても、既存の
 // E2E は最終描画状態への自動待機（toBeVisible 等）で書かれているため誰も
@@ -97,8 +104,9 @@ test.describe("SSR stock-items (Issue #182)", () => {
       // このテストが唯一検証すべき対象を何も検証できていなかった。
       // `article[aria-label=商品名]` は `ItemCard` が描画する要素そのもの
       // (src/components/ItemCard.tsx) であり、これが初期HTMLに存在することは
-      // middleware→layout→AuthContext→AuthGuard→useStockItems→page.tsx の
-      // 連鎖が全て繋がったことを意味する。
+      // layout（cookie から初期の認証状態を決める）→AuthContext→AuthGuard→
+      // useStockItems→page.tsx の連鎖が全て繋がったことを意味する。
+      // /stock-items は middleware を通らない（sliding-refresh-skip-middleware）。
       // 以前あった「streaming SSR の hidden template により toBeVisible が
       // 失敗しうる」という懸念は、`stock-items/page.tsx` から `<Suspense>` 境界
       // 自体を削除したことで解消済み（`layout.tsx` の `export const instant =
@@ -118,90 +126,21 @@ test.describe("SSR stock-items (Issue #182)", () => {
 
 // 実際にログインして得たセッションのうち、アクセストークンの署名部だけを
 // 同じ長さの乱数に置き換えた storageState を組み立てる。header / payload
-// （`exp`）と `expires_at` は期限内のまま残すため、middleware の getSession()
-// は期限内として通し、署名を検証するのは Go API だけになる。
+// （`exp`）と `expires_at` は期限内のまま残すため、SSR は期限内として Go API
+// を呼び、署名を検証するのは Go API だけになる。
 // activeGroupId cookie が無いと page は Go API を呼ばずに null を返し、
-// 検証が空振りするため必ずセットする。
+// 検証が空振りするため必ずセットする（buildStorageState が入れる）。
 async function buildForgedStorageState(origin: string) {
-  const supabaseUrl = process.env.E2E_SUPABASE_URL;
-  const supabaseAnonKey = process.env.E2E_SUPABASE_ANON_KEY;
-  const testEmail = process.env.E2E_TEST_EMAIL;
-  const testPassword = process.env.E2E_TEST_PASSWORD;
-  if (!supabaseUrl || !supabaseAnonKey || !testEmail || !testPassword) {
-    throw new Error("E2E env vars not set");
-  }
-  const groupFile = path.join(process.cwd(), ".auth", "group.json");
-  const { id: groupId } = JSON.parse(fs.readFileSync(groupFile, "utf8")) as {
-    id: string;
-  };
-
-  const supabase = createClient(supabaseUrl, supabaseAnonKey);
-  const { data, error } = await supabase.auth.signInWithPassword({
-    email: testEmail,
-    password: testPassword,
-  });
-  if (error || !data.session) {
-    throw new Error(`sign-in failed: ${error?.message}`);
-  }
-
-  const [header, payload, signature] = data.session.access_token.split(".");
-  const signatureBytes = Buffer.from(signature, "base64url").length;
-  let forgedSignature = randomBytes(signatureBytes).toString("base64url");
-  while (forgedSignature === signature) {
-    forgedSignature = randomBytes(signatureBytes).toString("base64url");
-  }
-  const forgedSession = {
-    ...data.session,
-    access_token: `${header}.${payload}.${forgedSignature}`,
-  };
-  const { exp } = JSON.parse(
-    Buffer.from(payload, "base64url").toString("utf8"),
-  ) as { exp: number };
-  if (exp <= Math.floor(Date.now() / 1000) + 60) {
-    throw new Error("access token is about to expire; forged test is invalid");
-  }
-
-  const projectRef = new URL(supabaseUrl).hostname.split(".")[0];
-  const cookieKey = `sb-${projectRef}-auth-token`;
-  const originUrl = new URL(origin);
-  const expires = Math.floor(Date.now() / 1000) + 60 * 60;
-  const cookieBase = {
-    domain: originUrl.hostname,
-    path: "/",
-    expires,
-    httpOnly: false,
-    secure: originUrl.protocol === "https:",
-    sameSite: "Lax" as const,
-  };
-  const chunks = createChunks(
-    cookieKey,
-    `base64-${stringToBase64URL(JSON.stringify(forgedSession))}`,
-  );
-
+  const { session, groupId } = await signInFreshSession();
   return {
     groupId,
-    storageState: {
-      cookies: [
-        ...chunks.map((chunk) => ({
-          ...cookieBase,
-          name: chunk.name,
-          value: chunk.value,
-        })),
-        { ...cookieBase, name: "pantry-panel-active-group", value: groupId },
-      ],
-      origins: [
-        {
-          origin: originUrl.origin,
-          localStorage: [
-            { name: "pantry-panel:active-group-id", value: groupId },
-          ],
-        },
-      ],
-    },
+    storageState: buildStorageState({
+      session: forgeSignature(session),
+      groupId,
+      origin,
+    }),
   };
 }
-
-const AUTH_TOKEN_COOKIE = /^sb-.+-auth-token(\.\d+)?$/;
 
 test.describe("SSR stock-items: 署名が不正なトークン (Issue #306)", () => {
   // Scenario: S-5
@@ -265,6 +204,237 @@ test.describe("SSR stock-items: 署名が不正なトークン (Issue #306)", ()
         expect(body).not.toContain(itemName);
       }
       await expect(page.getByText(itemName)).toHaveCount(0);
+
+      await context.close();
+    } finally {
+      await cleanup();
+    }
+  });
+});
+
+// sliding-refresh-skip-middleware（Issue #362）。/stock-items は middleware を
+// 通らず、トークンの更新はクライアントが行う。e2e-design.md の S-1・S-3・S-6〜S-8。
+test.describe("SSR stock-items: middleware を通らない (Issue #362)", () => {
+  // S-1: matcher から外れていること。Server-Timing の `claims` 区間は
+  // middleware だけが付ける。
+  test("S-1: /stock-items の応答には middleware の Server-Timing(claims) が付かず、/invite には付く", async ({
+    request,
+  }) => {
+    const stockItems = await request.get("/stock-items", { maxRedirects: 0 });
+    expect(stockItems.status()).toBe(200);
+    expect(stockItems.headers()["server-timing"] ?? "").not.toContain("claims");
+
+    // 対照。これが無いと、dev server が Server-Timing を返さない場合にも通る。
+    // 万一コンテキストが未認証でも、/login へのリダイレクト先（middleware が
+    // 早く return して Server-Timing を付けない）を追わないよう maxRedirects: 0。
+    const invite = await request.get("/invite", { maxRedirects: 0 });
+    expect(invite.headers()["server-timing"] ?? "").toContain("claims");
+  });
+
+  // S-3: cookie 名の組み立て（リダイレクト規則の `missing`）と、
+  // getServerAuthBootstrap() のチャンク結合を通しで見る。
+  test("S-3: チャンク分割された cookie だけでも /login へ送られず、JS 無効で在庫が初期 HTML に入る", async ({
+    browser,
+    baseURL,
+  }) => {
+    if (!baseURL) throw new Error("baseURL is not configured");
+    const itemName = `chunked-seed-${Date.now()}`;
+    const { cleanup } = await seedItem(itemName);
+
+    try {
+      const { session, groupId } = await signInFreshSession();
+      const storageState = buildStorageState({
+        session,
+        groupId,
+        origin: baseURL,
+        chunkSize: 1000,
+      });
+      const authCookieNames = storageState.cookies
+        .map((c) => c.name)
+        .filter((name) => AUTH_TOKEN_COOKIE.test(name));
+      // 前提の確認: 分割された cookie だけで、分割しない名前は持たない
+      expect(authCookieNames.length).toBeGreaterThan(1);
+      expect(authCookieNames.every((name) => /\.\d+$/.test(name))).toBe(true);
+
+      const context = await browser.newContext({
+        storageState,
+        javaScriptEnabled: false,
+      });
+      const page = await context.newPage();
+      await page.goto("/stock-items");
+
+      await expect(page).toHaveURL(/\/stock-items$/);
+      await expect(page.getByRole("article", { name: itemName })).toBeVisible();
+      await context.close();
+    } finally {
+      await cleanup();
+    }
+  });
+
+  // S-6: 期限切れの回。SSR は Go API を呼ばず、ブラウザの supabase-js が
+  // 更新して在庫を取得する。
+  test("S-6: 期限切れのトークンでは SSR が在庫を載せず、ブラウザが更新して在庫を表示する", async ({
+    browser,
+    baseURL,
+  }) => {
+    if (!baseURL) throw new Error("baseURL is not configured");
+    const itemName = `expired-seed-${Date.now()}`;
+    const { cleanup } = await seedItem(itemName);
+
+    try {
+      const { session, groupId } = await signInFreshSession();
+      const storageState = buildStorageState({
+        session: expireAccessToken(session),
+        groupId,
+        origin: baseURL,
+      });
+      const context = await browser.newContext({ storageState });
+
+      // (1) SSR の応答: 200 で、在庫は載らない。(4) 更新後の cookie を
+      // 返さない（サーバーは更新しない）。
+      const direct = await context.request.get("/stock-items", {
+        maxRedirects: 0,
+      });
+      expect(direct.status()).toBe(200);
+      expect(await direct.text()).not.toContain(itemName);
+      const setCookies = direct
+        .headersArray()
+        .filter((h) => h.name.toLowerCase() === "set-cookie");
+      expect(
+        setCookies.filter((h) => /^sb-.+-auth-token/.test(h.value)),
+      ).toEqual([]);
+
+      // (2) ブラウザからの更新の通信
+      const page = await context.newPage();
+      const refreshRequests: string[] = [];
+      page.on("request", (request) => {
+        if (
+          request.method() === "POST" &&
+          request.url().includes("/auth/v1/token") &&
+          request.url().includes("grant_type=refresh_token")
+        ) {
+          refreshRequests.push(request.url());
+        }
+      });
+      // 最初の document 応答にも在庫は載らない
+      const documentBodies: string[] = [];
+      page.on("response", async (response) => {
+        if (response.request().resourceType() !== "document") return;
+        if (response.status() >= 300 && response.status() < 400) return;
+        documentBodies.push(await response.text().catch(() => ""));
+      });
+
+      // (3) 更新後に在庫が表示され、/login へは送られない
+      await page.goto("/stock-items");
+      await expect(page.getByRole("article", { name: itemName })).toBeVisible();
+      await expect(page).toHaveURL(/\/stock-items$/);
+      expect(refreshRequests.length).toBeGreaterThan(0);
+      for (const body of documentBodies) {
+        expect(body).not.toContain(itemName);
+      }
+
+      // (5) 更新後の cookie のアクセストークンの exp が未来になっている
+      const exp = readAccessTokenExpFromCookies(await context.cookies());
+      expect(exp).not.toBeNull();
+      expect(exp as number).toBeGreaterThan(Math.floor(Date.now() / 1000));
+
+      await context.close();
+    } finally {
+      await cleanup();
+    }
+  });
+
+  // S-7: refresh token も無効。ログインへの導線が出て、リダイレクトを繰り返さない。
+  test("S-7: 期限切れで refresh token も無効なら、ログインへの導線が出て、リダイレクトを繰り返さない", async ({
+    browser,
+    baseURL,
+  }) => {
+    if (!baseURL) throw new Error("baseURL is not configured");
+    const itemName = `invalid-refresh-seed-${Date.now()}`;
+    const { cleanup } = await seedItem(itemName);
+
+    try {
+      const { session, groupId } = await signInFreshSession();
+      const storageState = buildStorageState({
+        session: withInvalidRefreshToken(expireAccessToken(session)),
+        groupId,
+        origin: baseURL,
+      });
+      const context = await browser.newContext({ storageState });
+      const page = await context.newPage();
+      const documentBodies: string[] = [];
+      page.on("response", async (response) => {
+        if (response.request().resourceType() !== "document") return;
+        if (response.status() >= 300 && response.status() < 400) return;
+        documentBodies.push(await response.text().catch(() => ""));
+      });
+
+      // (1)(2) 導線が出て、URL は変わらない
+      await page.goto("/stock-items");
+      await expect(page.getByText("ログインが必要です")).toBeVisible();
+      await page.waitForTimeout(2_000);
+      await expect(page).toHaveURL(/\/stock-items$/);
+
+      // (3) supabase-js が cookie を消している
+      expect(
+        (await context.cookies()).filter((c) => AUTH_TOKEN_COOKIE.test(c.name)),
+      ).toEqual([]);
+
+      // (4) 再読み込みすると、cookie が無いのでリダイレクト規則で /login へ
+      // 送られ、そこに留まる
+      await page.reload();
+      await expect(page).toHaveURL(/\/login$/);
+      await page.waitForTimeout(2_000);
+      await expect(page).toHaveURL(/\/login$/);
+
+      // (5) どの document 応答にも在庫は載らない
+      for (const body of documentBodies) {
+        expect(body).not.toContain(itemName);
+      }
+
+      await context.close();
+    } finally {
+      await cleanup();
+    }
+  });
+
+  // S-8: 更新が一時障害で失敗しても、/login へ送られず cookie も消えない。
+  test("S-8: 期限切れで更新が一時障害で失敗しても、/login へ送られず cookie は消えない。再読み込みで回復する", async ({
+    browser,
+    baseURL,
+  }) => {
+    if (!baseURL) throw new Error("baseURL is not configured");
+    const itemName = `transient-seed-${Date.now()}`;
+    const { cleanup } = await seedItem(itemName);
+
+    try {
+      const { session, groupId } = await signInFreshSession();
+      const storageState = buildStorageState({
+        session: expireAccessToken(session),
+        groupId,
+        origin: baseURL,
+      });
+      const context = await browser.newContext({ storageState });
+      const page = await context.newPage();
+
+      // supabase-js は retryable なエラーを最大約 25 秒再試行し、その間
+      // getSession() は解決しない。再試行の完了は待たず、3 秒時点で見る。
+      await page.route("**/auth/v1/token**", (route) => route.abort());
+      await page.goto("/stock-items");
+      await page.waitForTimeout(3_000);
+      await expect(page).toHaveURL(/\/stock-items$/);
+      expect(
+        (await context.cookies()).filter((c) => AUTH_TOKEN_COOKIE.test(c.name))
+          .length,
+      ).toBeGreaterThan(0);
+
+      // 通信が戻ったら、再読み込みで更新が成功して在庫が表示される
+      // （同じ refresh token の失敗は supabase-js のクライアント単位で
+      // キャッシュされるので、回復はページ内ではなく再読み込みで確かめる）
+      await page.unroute("**/auth/v1/token**");
+      await page.reload();
+      await expect(page.getByRole("article", { name: itemName })).toBeVisible();
+      await expect(page).toHaveURL(/\/stock-items$/);
 
       await context.close();
     } finally {

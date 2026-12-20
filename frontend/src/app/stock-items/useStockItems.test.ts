@@ -527,6 +527,78 @@ describe("useStockItems", () => {
     });
   });
 
+  describe("accessToken の差し替え（スライディング更新の TOKEN_REFRESHED）", () => {
+    it("initialItems あり: accessToken だけ変わっても、再取得せず loading にもならない", async () => {
+      const initialItems: StockItem[] = [mockItems[0]];
+      const { result, rerender } = renderHook(
+        ({ token }: { token: string }) =>
+          useStockItems(token, "group-1", vi.fn(), true, initialItems),
+        { initialProps: { token: "old-token" } },
+      );
+      expect(fetchStockItems).not.toHaveBeenCalled();
+
+      rerender({ token: "new-token" });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      expect(fetchStockItems).not.toHaveBeenCalled();
+      expect(result.current.loading).toBe(false);
+      expect(result.current.items).toEqual(initialItems);
+    });
+
+    it("取得済み: accessToken だけ変わっても再取得せず、items を保ったまま loading にならない", async () => {
+      vi.mocked(fetchStockItems).mockResolvedValue(mockItems);
+      const { result, rerender } = renderHook(
+        ({ token }: { token: string }) =>
+          useStockItems(token, "group-1", vi.fn(), true, null),
+        { initialProps: { token: "old-token" } },
+      );
+      await waitFor(() => expect(result.current.items).toEqual(mockItems));
+      expect(fetchStockItems).toHaveBeenCalledTimes(1);
+
+      rerender({ token: "new-token" });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      expect(fetchStockItems).toHaveBeenCalledTimes(1);
+      expect(result.current.loading).toBe(false);
+      expect(result.current.items).toEqual(mockItems);
+    });
+
+    it("差し替え後の書き込み・Realtime 再取得は新しい accessToken を使う", async () => {
+      vi.mocked(fetchStockItems).mockResolvedValue(mockItems);
+      const { result, rerender } = renderHook(
+        ({ token }: { token: string }) =>
+          useStockItems(token, "group-1", vi.fn(), true, null),
+        { initialProps: { token: "old-token" } },
+      );
+      await waitFor(() => expect(result.current.items).toEqual(mockItems));
+      rerender({ token: "new-token" });
+      vi.mocked(fetchStockItems).mockClear();
+
+      const onChange = vi.mocked(useStockItemsRealtime).mock.calls.at(-1)?.[0];
+      await act(async () => {
+        onChange?.();
+      });
+
+      expect(fetchStockItems).toHaveBeenCalledWith("new-token", "group-1");
+    });
+
+    it("accessToken が無くなって戻ったときは取り直す（ログアウト→ログイン相当）", async () => {
+      vi.mocked(fetchStockItems).mockResolvedValue(mockItems);
+      const { result, rerender } = renderHook(
+        ({ token }: { token: string | undefined }) =>
+          useStockItems(token, "group-1", vi.fn(), true, null),
+        { initialProps: { token: "t1" as string | undefined } },
+      );
+      await waitFor(() => expect(result.current.items).toEqual(mockItems));
+
+      rerender({ token: undefined });
+      rerender({ token: "t2" });
+
+      await waitFor(() => expect(fetchStockItems).toHaveBeenCalledTimes(2));
+      expect(fetchStockItems).toHaveBeenLastCalledWith("t2", "group-1");
+    });
+  });
+
   describe("handleCreate", () => {
     it("handleCreate が成功すると items が更新され error が null になる", async () => {
       const createdItem = { ...mockItems[0], id: "3", name: "塩" };
