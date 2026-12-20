@@ -89,6 +89,20 @@ jobs:
           # E2E_TEST_GROUP_ID は渡さず global-setup で run ごとに新規 group を作る。
           # 並走 PR 同士のテストデータ衝突を避けるため。
 
+      - name: Run E2E tests (mock, WebKit)
+        # Issue #363: 初回表示時間の計測は Safari が主対象。Paint Timing が WebKit で
+        # 取れることは、実ブラウザでしか確認できない。
+        run: npx playwright test --project=mock-webkit
+        working-directory: frontend
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.E2E_SUPABASE_URL }}
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.E2E_SUPABASE_ANON_KEY }}
+          NEXT_PUBLIC_API_BASE_URL: http://localhost:8080
+          E2E_SUPABASE_URL: ${{ secrets.E2E_SUPABASE_URL }}
+          E2E_SUPABASE_ANON_KEY: ${{ secrets.E2E_SUPABASE_ANON_KEY }}
+          E2E_TEST_EMAIL: ${{ secrets.E2E_TEST_EMAIL }}
+          E2E_TEST_PASSWORD: ${{ secrets.E2E_TEST_PASSWORD }}
+
       - name: Write test summary
         if: always()
         working-directory: frontend

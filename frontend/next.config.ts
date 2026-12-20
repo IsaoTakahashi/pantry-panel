@@ -1,5 +1,6 @@
 import withSerwistInit from "@serwist/next";
 import type { NextConfig } from "next";
+import { stockItemsLoginRedirects } from "./src/lib/authRedirects";
 
 const isDev = process.env.NODE_ENV === "development";
 
@@ -31,6 +32,11 @@ const withSerwist = withSerwistInit({
 
 const nextConfig: NextConfig = {
   cacheComponents: true,
+  // /stock-items は middleware を通らないので、セッション cookie が無いときの
+  // /login への送出はここで行う（sliding-refresh-skip-middleware design.md D2）。
+  async redirects() {
+    return stockItemsLoginRedirects(process.env.NEXT_PUBLIC_SUPABASE_URL);
+  },
 };
 
 // Apply Serwist only when SW generation is actually wanted (production build).

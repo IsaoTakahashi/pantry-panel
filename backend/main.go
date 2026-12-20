@@ -46,6 +46,8 @@ func main() {
 	groupRepo := repository.NewPgGroupRepository(pool)
 	groupHandler := handler.NewGroupHandler(groupRepo)
 
+	renderTimingHandler := handler.NewRenderTimingHandler(repository.NewPgRenderTimingRepository(pool))
+
 	var imageClient imagesearch.Client
 	googleKey := os.Getenv("GOOGLE_CSE_API_KEY")
 	googleCSE := os.Getenv("GOOGLE_CSE_ID")
@@ -114,6 +116,8 @@ func main() {
 	e.DELETE("/api/groups/:id", groupHandler.DeleteGroup, jwtGroupMW)
 	e.POST("/api/invitations", groupHandler.CreateInvitation, jwtGroupMW)
 	e.POST("/api/invitations/:token/accept", groupHandler.AcceptInvitation, jwtOnlyMW)
+
+	registerRenderTimingRoute(e, renderTimingHandler, jwtOnlyMW)
 
 	e.GET("/api/stock-items", stockItemHandler.List, jwtGroupMW)
 	e.GET("/api/image-search", imageSearchHandler.Search, jwtGroupMW)
@@ -213,4 +217,12 @@ func compileOriginMatcher(patterns []string) (func(origin string) bool, error) {
 		}
 		return false
 	}, nil
+}
+
+const maxRenderTimingBodyBytes = 1024
+
+// registerRenderTimingRoute は実ユーザー計測の受け口を登録する。認証のみ必須（グループ不要）。
+func registerRenderTimingRoute(e *echo.Echo, h *handler.RenderTimingHandler, auth echo.MiddlewareFunc) {
+	// 正規のペイロードは 200 バイト前後。認証済みでも大きな本文は受け付けない（乱用の足切り）。
+	e.POST("/api/render-timings", h.Create, middleware.BodyLimit(maxRenderTimingBodyBytes), auth)
 }

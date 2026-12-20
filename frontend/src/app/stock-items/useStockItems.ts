@@ -224,6 +224,15 @@ export function useStockItems(
     [applyFetched],
   );
 
+  // アクセストークンは ref で持ち、取得 effect の依存から外す。スライディング
+  // 更新（TOKEN_REFRESHED）でトークンの値だけが変わったときに、一覧を
+  // "Loading..." に戻して全件を取り直さないため（取得の可否は「トークンが
+  // あるか」だけで決める）。取得・Realtime の再取得は常に最新のトークンを
+  // この ref から読む。
+  const accessTokenRef = useRef(accessToken);
+  accessTokenRef.current = accessToken;
+  const hasAccessToken = Boolean(accessToken);
+
   // biome-ignore lint/correctness/useExhaustiveDependencies: retryTick is a deliberate re-run trigger only (bumped by the retry-trigger effect below) — its value is never read in the body, so Biome sees it as "unnecessary", but removing it would break the round-1 retry mechanism (Decision 2: effectiveGroupId alone must not force a re-run when unchanged).
   useEffect(() => {
     // accessToken か effectiveGroupId のどちらかが無ければ fetch しない。
@@ -240,7 +249,8 @@ export function useStockItems(
     // 値がある場合は確定/推測を問わずただちに fetch する。推測値→確定値のように
     // effectiveGroupId 自体が変化すれば依存配列の変化で自動的に再フェッチされ、
     // 変化しなければ（推測値=確定値）React が自動的に再実行をスキップする。
-    if (!accessToken || !effectiveGroupId) return;
+    const token = accessTokenRef.current;
+    if (!token || !effectiveGroupId) return;
 
     // SSR が渡した initialItems は「今の effectiveGroupId に対する最新値」。
     // 初回だけそれを信頼して fetch をスキップする（一度消費したら以後は
@@ -282,7 +292,7 @@ export function useStockItems(
     // 古い一覧を表示している間は一覧を残し、Loading に切り替えない。
     if (!isStaleFetch) setLoading(true);
     setError(null);
-    fetchStockItems(accessToken, effectiveGroupId)
+    fetchStockItems(token, effectiveGroupId)
       .then((data) => {
         if (cancelled) return;
         if (speculativeFailureRef.current === effectiveGroupId) {
@@ -328,7 +338,7 @@ export function useStockItems(
       cancelled = true;
     };
   }, [
-    accessToken,
+    hasAccessToken,
     effectiveGroupId,
     retryTick,
     applyFetched,
@@ -355,10 +365,10 @@ export function useStockItems(
 
   const handleRealtimeChange = useCallback(() => {
     const fetchId = ++latestFetchRef.current;
-    fetchStockItems(accessToken, effectiveGroupId)
+    fetchStockItems(accessTokenRef.current, effectiveGroupId)
       .then((data) => applyFetched(fetchId, effectiveGroupId, data))
       .catch(() => {});
-  }, [accessToken, effectiveGroupId, applyFetched]);
+  }, [effectiveGroupId, applyFetched]);
 
   useStockItemsRealtime(handleRealtimeChange);
 

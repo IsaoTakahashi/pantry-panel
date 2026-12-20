@@ -14,6 +14,7 @@ import { type FilterCondition, filterStockItems } from "@/lib/filterStockItems";
 import type { StockItem } from "@/types/stockItem";
 import StockItemsSkeleton from "./StockItemsSkeleton";
 import { formatSnapshotAge } from "./snapshotAge";
+import { useRenderTiming } from "./useRenderTiming";
 import { useStockItems } from "./useStockItems";
 
 const ConfirmDialog = dynamic(() => import("@/components/ConfirmDialog"), {
@@ -60,6 +61,7 @@ export default function StockItemsClient({
     initialGroupId,
   } = useAuth();
   const accessToken = session?.access_token;
+  useRenderTiming(accessToken);
   const activeGroupId = group?.groupId;
   const effectiveGroupId = group?.groupId ?? initialGroupId;
   const isGroupConfirmed = group != null;

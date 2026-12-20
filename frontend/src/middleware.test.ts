@@ -1,26 +1,22 @@
 import type { CookieOptions } from "@supabase/ssr";
 import {
-  AuthApiError,
   AuthInvalidJwtError,
   AuthRefreshDiscardedError,
   AuthRetryableFetchError,
-  type Session,
 } from "@supabase/supabase-js";
 import { NextRequest } from "next/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fetchStockItems } from "@/lib/api";
-import { buildSessionCookies } from "@/lib/sessionCookie";
 
 // @supabase/ssr の createServerClient を mock し、middleware が
-// getClaims() / getSession() の結果 / エラーに応じてどう振る舞うかを確認する。
-// /stock-items は getSession()、それ以外の保護ルートは getClaims() で判定する
-// （stock-items-single-fetch design.md D1）。
+// getClaims() の結果 / エラーに応じてどう振る舞うかを確認する。
+// 保護ルートは getClaims() で判定する。/stock-items は matcher から外れて
+// いてこの関数に届かない（middleware.matcher.test.ts）。
 // S-7（リフレッシュ成功時に Set-Cookie が付与される）/ S-8（リフレッシュ
 // 失敗時も fail open で通過する）は下記の専用テストで検証する。
 //
 // createServerClient に渡される cookies オプション（getAll/setAll）も
 // 捕捉する。S-7（リフレッシュ成功時に Set-Cookie が付与される）を検証
-// するには、getClaimsMock / getSessionMock の実装内から setAll を呼び出して
+// するには、getClaimsMock の実装内から setAll を呼び出して
 // 「@supabase/ssr がリフレッシュ中に内部で cookie を書き込む」挙動を再現する
 // 必要がある（route.test.ts の capturedCookieMethods パターンを踏襲）。
 //
@@ -38,7 +34,6 @@ type CapturedCookieMethods = {
 
 let capturedCookieMethods: CapturedCookieMethods | null = null;
 const getClaimsMock = vi.fn();
-const getSessionMock = vi.fn();
 vi.mock("@supabase/ssr", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@supabase/ssr")>();
   return {
@@ -50,16 +45,11 @@ vi.mock("@supabase/ssr", async (importOriginal) => {
     ) => {
       capturedCookieMethods = options.cookies;
       return {
-        auth: { getClaims: getClaimsMock, getSession: getSessionMock },
+        auth: { getClaims: getClaimsMock },
       };
     },
   };
 });
-
-// middleware は Go API を呼ばない（stock-items-single-fetch design.md D2）。
-// 呼んでいないことを確認するため、また万一呼んだ場合に実際のネットワーク
-// 呼び出し（localhost:8080）が発生しないようモックする。
-vi.mock("@/lib/api", () => ({ fetchStockItems: vi.fn() }));
 
 function makeRequest(
   path: string,
@@ -75,22 +65,10 @@ function makeRequest(
   return new NextRequest(new URL(path, "https://example.com"), init);
 }
 
-// @supabase/ssr と同じ形式のセッション cookie（buildSessionCookies）を作る。
-// /stock-items で「cookie がすべて揃っていても在庫を先読みしない」ことを
-// 確認するために使う。
-function authTokenCookies(
-  accessToken: string,
-): { name: string; value: string }[] {
-  const session = { access_token: accessToken } as unknown as Session;
-  return buildSessionCookies("https://example.supabase.co", session);
-}
-
 describe("middleware", () => {
   beforeEach(() => {
     vi.resetModules();
     getClaimsMock.mockReset();
-    getSessionMock.mockReset();
-    vi.mocked(fetchStockItems).mockReset();
     capturedCookieMethods = null;
     process.env.NEXT_PUBLIC_SUPABASE_URL = "https://example.supabase.co";
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = "anon-key";
@@ -155,6 +133,16 @@ describe("middleware", () => {
       "refreshed-token-value",
     );
     expect(res.headers.get("Cache-Control")).toContain("no-store");
+    // 更新後の cookie は、後続の Server Component（layout.tsx の cookies()）
+    // へ転送されるリクエストにも載る（NextResponse.next({ request }) による
+    // 転送。x-pp-authenticated を廃止した今も、layout が更新後のトークンを
+    // 読めることの前提になる。sliding-refresh-skip-middleware design.md D3）。
+    expect(res.headers.get("x-middleware-override-headers")).toContain(
+      "cookie",
+    );
+    expect(res.headers.get("x-middleware-request-cookie")).toContain(
+      "sb-access-token=refreshed-token-value",
+    );
     expect(errorSpy).not.toHaveBeenCalled();
     errorSpy.mockRestore();
   });
@@ -384,71 +372,6 @@ describe("middleware", () => {
     });
   });
 
-  // S-10 (Issue #182): 認証済みと判定できたリクエストには、layout.tsx が
-  // AuthProvider の初期状態を組み立てるための x-pp-authenticated ヘッダーを
-  // 付与する。Server Component は middleware の判定結果を直接読めないため、
-  // request.headers 経由で明示的に転送する必要がある。
-  it("S-10: 認証済みのとき request.headers に x-pp-authenticated: 1 がセットされる", async () => {
-    getClaimsMock.mockResolvedValue({
-      data: { claims: { sub: "user-1" } },
-      error: null,
-    });
-    const { middleware } = await import("./middleware");
-
-    const req = makeRequest("/invite");
-    await middleware(req);
-
-    expect(req.headers.get("x-pp-authenticated")).toBe("1");
-  });
-
-  it("S-10: 未ログイン確定（data===null, error===null）のとき x-pp-authenticated を付与しない", async () => {
-    getClaimsMock.mockResolvedValue({ data: null, error: null });
-    const { middleware } = await import("./middleware");
-
-    const req = makeRequest("/invite");
-    await middleware(req);
-
-    expect(req.headers.get("x-pp-authenticated")).toBeNull();
-  });
-
-  it("S-10: /login は除外ルートなので x-pp-authenticated は付与されない（getClaims自体呼ばれない）", async () => {
-    const { middleware } = await import("./middleware");
-
-    const req = makeRequest("/login");
-    await middleware(req);
-
-    expect(req.headers.get("x-pp-authenticated")).toBeNull();
-    expect(getClaimsMock).not.toHaveBeenCalled();
-  });
-
-  // S-10 なりすまし防止: x-pp-authenticated は「middleware が getClaims() で
-  // 検証済み」という事実の証跡として layout.tsx に信頼されるため、クライアント
-  // が最初からこのヘッダーを付けて送ってきても、middleware 自身の判定結果でしか
-  // 上書きされてはならない（未認証と判定されたら必ず除去される）。
-  it("S-10: クライアントが x-pp-authenticated を偽装して送っても、未認証判定なら除去される", async () => {
-    getClaimsMock.mockResolvedValue({ data: null, error: null });
-    const { middleware } = await import("./middleware");
-
-    const req = new NextRequest(new URL("/invite", "https://example.com"), {
-      headers: { "x-pp-authenticated": "1" },
-    });
-    await middleware(req);
-
-    expect(req.headers.get("x-pp-authenticated")).toBeNull();
-  });
-
-  it("S-10: 除外ルートでもクライアントが偽装した x-pp-authenticated は除去される", async () => {
-    const { middleware } = await import("./middleware");
-
-    const req = new NextRequest(new URL("/login", "https://example.com"), {
-      headers: { "x-pp-authenticated": "1" },
-    });
-    await middleware(req);
-
-    expect(req.headers.get("x-pp-authenticated")).toBeNull();
-    expect(getClaimsMock).not.toHaveBeenCalled();
-  });
-
   // Phase 0 (stock-items-ttfb-reduction tasks.md 1.1): cold時のTTFB内訳を
   // 本番のServer-Timingデータから判断できるようにするため、getClaims()の
   // 実行時間を計測しレスポンスヘッダーに載せる。挙動（redirect判定・
@@ -499,341 +422,13 @@ describe("middleware", () => {
       errorSpy.mockRestore();
     });
   });
-  // stock-items-single-fetch (tasks.md 4.1〜4.3, e2e-design.md S-1〜S-4・
-  // S-11): /stock-items だけは getClaims()（JWKS 取得を伴う署名検証）ではなく
-  // getSession()（期限内なら cookie を読むだけ）でセッションを判定する。
-  // 認証の最終的な境界は Go API の JWT 検証であり、middleware は在庫の先読み
-  // もしない。「通信しない」こと自体はモック境界の外（e2e-design.md 前提）
-  // なので、ここでは getClaims / fetchStockItems のモックが呼ばれないことまでを
-  // 確認する。
-  describe("/stock-items: getSession() による判定（getClaims・在庫先読みなし）", () => {
-    const ACTIVE_GROUP_COOKIE = "pantry-panel-active-group";
-
-    function validSession(): Session {
-      return {
-        access_token: "tok",
-        refresh_token: "refresh",
-        expires_in: 3600,
-        expires_at: Math.floor(Date.now() / 1000) + 3600,
-        token_type: "bearer",
-        user: { id: "user-1" },
-      } as unknown as Session;
-    }
-
-    function stockItemsRequest(
-      extraCookies: { name: string; value: string }[] = [],
-    ): NextRequest {
-      return makeRequest("/stock-items", [
-        ...authTokenCookies("tok"),
-        { name: ACTIVE_GROUP_COOKIE, value: "group-1" },
-        ...extraCookies,
-      ]);
-    }
-
-    it("S-1: 期限内のセッションなら getSession だけで通過し、x-pp-authenticated: 1 を付ける（getClaims は呼ばない）", async () => {
-      const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
-      getSessionMock.mockResolvedValue({
-        data: { session: validSession() },
-        error: null,
-      });
-      const { middleware } = await import("./middleware");
-
-      const req = stockItemsRequest();
-      const res = await middleware(req);
-
-      expect(res.status).toBe(200);
-      expect(res.headers.get("location")).toBeNull();
-      expect(getSessionMock).toHaveBeenCalledTimes(1);
-      expect(getClaimsMock).not.toHaveBeenCalled();
-      expect(req.headers.get("x-pp-authenticated")).toBe("1");
-      expect(errorSpy).not.toHaveBeenCalled();
-      errorSpy.mockRestore();
-    });
-
-    it("S-1/S-4: cookie がすべて揃っていても middleware は fetchStockItems を呼ばず、x-pp-initial-items を付けない", async () => {
-      getSessionMock.mockResolvedValue({
-        data: { session: validSession() },
-        error: null,
-      });
-      const { middleware } = await import("./middleware");
-
-      const req = stockItemsRequest();
-      const res = await middleware(req);
-
-      expect(fetchStockItems).not.toHaveBeenCalled();
-      expect(req.headers.get("x-pp-initial-items")).toBeNull();
-      expect(res.headers.get("x-pp-initial-items")).toBeNull();
-    });
-
-    it("S-2: getSession 内でセッションが更新されたとき、新しい cookie と Cache-Control が response に載り、x-pp-authenticated も付く", async () => {
-      const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
-      getSessionMock.mockImplementation(async () => {
-        capturedCookieMethods?.setAll?.(
-          [
-            {
-              name: "sb-access-token",
-              value: "refreshed-token-value",
-              options: { path: "/" },
-            },
-          ],
-          {
-            "Cache-Control":
-              "private, no-cache, no-store, must-revalidate, max-age=0",
-          },
-        );
-        return { data: { session: validSession() }, error: null };
-      });
-      const { middleware } = await import("./middleware");
-
-      const req = stockItemsRequest();
-      const res = await middleware(req);
-
-      expect(res.status).toBe(200);
-      expect(res.cookies.get("sb-access-token")?.value).toBe(
-        "refreshed-token-value",
-      );
-      expect(res.headers.get("Cache-Control")).toContain("no-store");
-      expect(req.headers.get("x-pp-authenticated")).toBe("1");
-      // 更新後のトークンが後続の Server Component（page）へ転送されること。
-      // Next は request header の上書きを response の x-middleware-request-* に載せる。
-      expect(res.headers.get("x-middleware-override-headers")).toContain(
-        "cookie",
-      );
-      expect(res.headers.get("x-middleware-request-cookie")).toContain(
-        "refreshed-token-value",
-      );
-      expect(errorSpy).not.toHaveBeenCalled();
-      errorSpy.mockRestore();
-    });
-
-    describe("S-3: getSession の結果の分類", () => {
-      it("(a) AuthRetryableFetchError で resolve したら fail open（redirect せず、x-pp-authenticated も付けない）。console.error でログされる", async () => {
-        const errorSpy = vi
-          .spyOn(console, "error")
-          .mockImplementation(() => {});
-        const sessionError = new AuthRetryableFetchError("fetch failed", 0);
-        getSessionMock.mockResolvedValue({
-          data: { session: null },
-          error: sessionError,
-        });
-        const { middleware } = await import("./middleware");
-
-        const req = stockItemsRequest();
-        const res = await middleware(req);
-
-        expect(res.status).toBe(200);
-        expect(res.headers.get("location")).toBeNull();
-        expect(req.headers.get("x-pp-authenticated")).toBeNull();
-        expect(errorSpy).toHaveBeenCalledTimes(1);
-        expect(errorSpy).toHaveBeenCalledWith(
-          expect.stringContaining("getSession resolved with an error"),
-          sessionError,
-        );
-        errorSpy.mockRestore();
-      });
-
-      it("(b) AuthRefreshDiscardedError で resolve したら fail open。console.error でログされる", async () => {
-        const errorSpy = vi
-          .spyOn(console, "error")
-          .mockImplementation(() => {});
-        const sessionError = new AuthRefreshDiscardedError();
-        getSessionMock.mockResolvedValue({
-          data: { session: null },
-          error: sessionError,
-        });
-        const { middleware } = await import("./middleware");
-
-        const req = stockItemsRequest();
-        const res = await middleware(req);
-
-        expect(res.status).toBe(200);
-        expect(res.headers.get("location")).toBeNull();
-        expect(req.headers.get("x-pp-authenticated")).toBeNull();
-        expect(errorSpy).toHaveBeenCalledTimes(1);
-        expect(errorSpy).toHaveBeenCalledWith(
-          expect.stringContaining("getSession resolved with an error"),
-          sessionError,
-        );
-        errorSpy.mockRestore();
-      });
-
-      it("(c) 例外を投げたら fail open。console.error でログされる", async () => {
-        const errorSpy = vi
-          .spyOn(console, "error")
-          .mockImplementation(() => {});
-        const thrown = new Error("network error");
-        getSessionMock.mockRejectedValue(thrown);
-        const { middleware } = await import("./middleware");
-
-        const req = stockItemsRequest();
-        const res = await middleware(req);
-
-        expect(res.status).toBe(200);
-        expect(res.headers.get("location")).toBeNull();
-        expect(req.headers.get("x-pp-authenticated")).toBeNull();
-        expect(errorSpy).toHaveBeenCalledTimes(1);
-        expect(errorSpy).toHaveBeenCalledWith(
-          expect.stringContaining("getSession threw"),
-          thrown,
-        );
-        errorSpy.mockRestore();
-      });
-
-      // (d) が fail open の対象を広げすぎていないかの discriminator。
-      // refresh token が無効などの確定的なエラーは、未ログイン確定として
-      // cookie を失効させて /login へ送る。
-      it("(d) それ以外のエラー（AuthApiError 等）で resolve したら、単一の auth-token cookie を失効させて /login へリダイレクトする", async () => {
-        const errorSpy = vi
-          .spyOn(console, "error")
-          .mockImplementation(() => {});
-        getSessionMock.mockResolvedValue({
-          data: { session: null },
-          error: new AuthApiError(
-            "Invalid Refresh Token",
-            400,
-            "refresh_token_not_found",
-          ),
-        });
-        const { middleware } = await import("./middleware");
-
-        const req = makeRequest("/stock-items", [
-          { name: "sb-fakeref-auth-token", value: "stale-value" },
-        ]);
-        const res = await middleware(req);
-
-        expect(res.status).toBe(307);
-        expect(res.headers.get("location")).toBe("https://example.com/login");
-        expect(res.cookies.get("sb-fakeref-auth-token")?.value).toBe("");
-        expect(res.headers.get("set-cookie")).toMatch(
-          /sb-fakeref-auth-token=;.*Max-Age=0/i,
-        );
-        expect(req.headers.get("x-pp-authenticated")).toBeNull();
-        errorSpy.mockRestore();
-      });
-
-      it("(d) それ以外のエラーで resolve したら、チャンク分割された auth-token cookie を両方失効させる", async () => {
-        const errorSpy = vi
-          .spyOn(console, "error")
-          .mockImplementation(() => {});
-        getSessionMock.mockResolvedValue({
-          data: { session: null },
-          error: new AuthApiError(
-            "Invalid Refresh Token",
-            400,
-            "refresh_token_not_found",
-          ),
-        });
-        const { middleware } = await import("./middleware");
-
-        const res = await middleware(
-          makeRequest("/stock-items", [
-            { name: "sb-fakeref-auth-token.0", value: "chunk0" },
-            { name: "sb-fakeref-auth-token.1", value: "chunk1" },
-          ]),
-        );
-
-        expect(res.status).toBe(307);
-        expect(res.cookies.get("sb-fakeref-auth-token.0")?.value).toBe("");
-        expect(res.cookies.get("sb-fakeref-auth-token.1")?.value).toBe("");
-        errorSpy.mockRestore();
-      });
-
-      it("(e) session === null かつエラーなしなら、auth-token cookie を失効させて /login へリダイレクトする（正常系なのでログしない）", async () => {
-        const errorSpy = vi
-          .spyOn(console, "error")
-          .mockImplementation(() => {});
-        getSessionMock.mockResolvedValue({
-          data: { session: null },
-          error: null,
-        });
-        const { middleware } = await import("./middleware");
-
-        const res = await middleware(
-          makeRequest("/stock-items", [
-            { name: "sb-fakeref-auth-token.0", value: "chunk0" },
-            { name: "sb-fakeref-auth-token.1", value: "chunk1" },
-          ]),
-        );
-
-        expect(res.status).toBe(307);
-        expect(res.headers.get("location")).toBe("https://example.com/login");
-        expect(res.cookies.get("sb-fakeref-auth-token.0")?.value).toBe("");
-        expect(res.cookies.get("sb-fakeref-auth-token.1")?.value).toBe("");
-        expect(errorSpy).not.toHaveBeenCalled();
-        errorSpy.mockRestore();
-      });
-
-      it("(e) クライアントが偽装した x-pp-authenticated は、セッションなしのとき伝わらない", async () => {
-        getSessionMock.mockResolvedValue({
-          data: { session: null },
-          error: null,
-        });
-        const { middleware } = await import("./middleware");
-
-        const req = new NextRequest(
-          new URL("/stock-items", "https://example.com"),
-          { headers: { "x-pp-authenticated": "1" } },
-        );
-        await middleware(req);
-
-        expect(req.headers.get("x-pp-authenticated")).toBeNull();
-      });
-    });
-
-    describe("S-11: Server-Timing は claims 区間（getSession の所要時間）だけで、items 区間は無い", () => {
-      it("通過するとき", async () => {
-        getSessionMock.mockResolvedValue({
-          data: { session: validSession() },
-          error: null,
-        });
-        const { middleware } = await import("./middleware");
-
-        const res = await middleware(stockItemsRequest());
-
-        const timing = res.headers.get("Server-Timing");
-        expect(timing).toMatch(/claims;dur=\d+(\.\d+)?/);
-        expect(timing).not.toContain("items");
-      });
-
-      it("/login へリダイレクトするとき", async () => {
-        getSessionMock.mockResolvedValue({
-          data: { session: null },
-          error: null,
-        });
-        const { middleware } = await import("./middleware");
-
-        const res = await middleware(stockItemsRequest());
-
-        expect(res.status).toBe(307);
-        const timing = res.headers.get("Server-Timing");
-        expect(timing).toMatch(/claims;dur=\d+(\.\d+)?/);
-        expect(timing).not.toContain("items");
-      });
-
-      it("例外で fail open するとき", async () => {
-        const errorSpy = vi
-          .spyOn(console, "error")
-          .mockImplementation(() => {});
-        getSessionMock.mockRejectedValue(new Error("network error"));
-        const { middleware } = await import("./middleware");
-
-        const res = await middleware(stockItemsRequest());
-
-        expect(res.status).toBe(200);
-        const timing = res.headers.get("Server-Timing");
-        expect(timing).toMatch(/claims;dur=\d+(\.\d+)?/);
-        expect(timing).not.toContain("items");
-        errorSpy.mockRestore();
-      });
-    });
-  });
-
-  // S-9 (stock-items-single-fetch): /stock-items 以外の保護ルートは従来どおり
-  // getClaims() で判定し、getSession() は呼ばない。上の getClaims 系テストは
-  // この変更に合わせて送り先を /invite に付け替えてある。
-  describe("S-9: /stock-items 以外の保護ルートは getClaims() で判定する", () => {
+  // sliding-refresh-skip-middleware: /stock-items は matcher から外れて
+  // middleware を通らない（middleware.matcher.test.ts）。そのうえで、ほかの
+  // 保護ルートは従来どおり getClaims() で判定する。/stock-items/<子パス> は
+  // matcher の対象のままなので、同じく getClaims() で判定される。
+  describe("S-9: 保護ルートは getClaims() で判定する", () => {
     it.each(["/", "/invite", "/no-group"])(
-      "%s では getClaims を呼び、getSession は呼ばない",
+      "%s では getClaims で判定する",
       async (path) => {
         getClaimsMock.mockResolvedValue({
           data: { claims: { sub: "user-1" } },
@@ -841,13 +436,10 @@ describe("middleware", () => {
         });
         const { middleware } = await import("./middleware");
 
-        const req = makeRequest(path);
-        const res = await middleware(req);
+        const res = await middleware(makeRequest(path));
 
         expect(res.status).toBe(200);
         expect(getClaimsMock).toHaveBeenCalledTimes(1);
-        expect(getSessionMock).not.toHaveBeenCalled();
-        expect(req.headers.get("x-pp-authenticated")).toBe("1");
       },
     );
 
@@ -861,7 +453,6 @@ describe("middleware", () => {
       await middleware(makeRequest("/stock-items/abc"));
 
       expect(getClaimsMock).toHaveBeenCalledTimes(1);
-      expect(getSessionMock).not.toHaveBeenCalled();
     });
   });
 });

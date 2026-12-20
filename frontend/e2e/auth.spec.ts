@@ -9,7 +9,10 @@ test.describe("認証・セッション", () => {
   // empirically: without the override below, this test's context carried
   // the authenticated `sb-*-auth-token` cookie and the goto landed on
   // `/stock-items`, never `/login`.
-  test("S-4: JS無効でも middleware が /login へリダイレクトする", async ({
+  //
+  // /stock-items は middleware を通らない。cookie が無いときの /login への送出は
+  // next.config.ts の redirects が担う（sliding-refresh-skip-middleware design.md D2）。
+  test("S-4: JS無効でもサーバー側で /login へリダイレクトする", async ({
     browser,
   }) => {
     const context = await browser.newContext({
@@ -19,6 +22,15 @@ test.describe("認証・セッション", () => {
     const page = await context.newPage();
     await page.goto("/stock-items");
     await expect(page).toHaveURL(/\/login/);
+
+    // リダイレクトを追わずに見る: 307 で /login へ。middleware の
+    // Server-Timing(claims) は付かない（middleware ではなくリダイレクト規則が送っている）
+    const res = await context.request.get("/stock-items", { maxRedirects: 0 });
+    expect(res.status()).toBe(307);
+    expect(new URL(res.headers().location ?? "", page.url()).pathname).toBe(
+      "/login",
+    );
+    expect(res.headers()["server-timing"] ?? "").not.toContain("claims");
     await context.close();
   });
 

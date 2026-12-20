@@ -9,6 +9,7 @@ import {
   fetchStockItems,
   HttpError,
   ImageSearchError,
+  postRenderTiming,
   searchImages,
   updateStockItem,
 } from "./api";
@@ -518,5 +519,46 @@ describe("extractFromUrlStream", () => {
     const err2 = errorEvent as unknown as ExtractFromUrlError;
     expect(err2).toBeInstanceOf(ExtractFromUrlError);
     expect(err2.kind).toBe("badRequest");
+  });
+});
+
+describe("postRenderTiming", () => {
+  const payload = {
+    fcpMs: 800.5,
+    responseStartMs: 100,
+    responseEndMs: 300,
+    deviceClass: "mobile",
+    isStandalone: true,
+    swControlled: false,
+  } as const;
+
+  it("認証ヘッダーと keepalive 付きで JSON を POST する", async () => {
+    const spy = vi
+      .spyOn(global, "fetch")
+      .mockResolvedValue(new Response(null, { status: 201 }));
+
+    await postRenderTiming(payload, "tok");
+
+    const [url, init] = spy.mock.calls[0];
+    expect(String(url)).toMatch(/\/api\/render-timings$/);
+    expect(init?.method).toBe("POST");
+    expect(init?.keepalive).toBe(true);
+    expect(init?.headers).toMatchObject({
+      Authorization: "Bearer tok",
+      "Content-Type": "application/json",
+    });
+    expect(JSON.parse(String(init?.body))).toEqual(payload);
+  });
+
+  it("ネットワークエラーでも例外を投げない", async () => {
+    vi.spyOn(global, "fetch").mockRejectedValue(new TypeError("offline"));
+    await expect(postRenderTiming(payload, "tok")).resolves.toBeUndefined();
+  });
+
+  it("4xx / 5xx でも例外を投げない", async () => {
+    vi.spyOn(global, "fetch").mockResolvedValue(
+      new Response(null, { status: 500 }),
+    );
+    await expect(postRenderTiming(payload, "tok")).resolves.toBeUndefined();
   });
 });

@@ -262,25 +262,27 @@ describe("古い一覧の表示中に取得の条件が変わったとき", () =
     expect(result.current.loading).toBe(false);
   });
 
-  it("トークンだけが変わったときは Loading にならず、旧一覧と印が残り、失敗してもページのエラーにならない", async () => {
+  // スライディング更新（sliding-refresh-skip-middleware D5）でトークンの値だけが
+  // 変わっても、取り直さず、旧一覧と印を残したまま、進行中の取得の結果で印を消す。
+  it("トークンだけが変わったときは取り直さず、Loading にならず、旧一覧と印が残り、進行中の取得が届けば置き換わる", async () => {
     const first = deferred<StockItem[]>();
     vi.mocked(fetchStockItems).mockReturnValueOnce(first.promise);
     const { result, rerender } = renderStale();
     await waitFor(() => expect(fetchStockItems).toHaveBeenCalledTimes(1));
 
-    vi.mocked(fetchStockItems).mockRejectedValueOnce(
-      new TypeError("Failed to fetch"),
-    );
     rerender({ groupId: "group-x", token: "token-2" });
-    expect(result.current.loading).toBe(false);
-
-    await waitFor(() => expect(fetchStockItems).toHaveBeenCalledTimes(2));
     await act(async () => {});
 
+    expect(fetchStockItems).toHaveBeenCalledTimes(1);
     expect(result.current.loading).toBe(false);
     expect(result.current.error).toBeNull();
     expect(result.current.items).toEqual(savedItems);
     expect(result.current.staleAgeMs).not.toBeNull();
+
+    await act(async () => first.resolve(latestItems));
+
+    expect(result.current.items).toEqual(latestItems);
+    expect(result.current.staleAgeMs).toBeNull();
   });
 
   it("トークン更新中にグループが変わったら、更新後の取り直しの結果は前のグループのものとして捨てる", async () => {
