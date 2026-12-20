@@ -55,6 +55,7 @@ func TestMain(m *testing.M) {
 		"../db/migrations/008_stock_items_group_id_not_null.sql",
 		"../db/migrations/009_add_source_url_to_stock_items.sql",
 		"../db/migrations/011_fix_stock_items_name_unique_scope.sql",
+		"../db/migrations/012_create_render_timings.sql",
 	} {
 		sqlBytes, err := os.ReadFile(migration)
 		if err != nil {

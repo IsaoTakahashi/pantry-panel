@@ -1,3 +1,4 @@
+import type { RenderTimingPayload } from "@/lib/renderTiming";
 import type { HealthResponse } from "@/types/health";
 import type {
   CreateStockItemRequest,
@@ -295,6 +296,29 @@ async function searchImages(
   return body.items as ImageSearchResult[];
 }
 
+/**
+ * 初回表示時間（実ユーザー計測）を送る。ページ遷移・非表示の最中でも届くよう keepalive を付け、
+ * 失敗は握りつぶす（計測のために画面やユーザー操作を妨げない）。
+ */
+async function postRenderTiming(
+  payload: RenderTimingPayload,
+  accessToken: string,
+): Promise<void> {
+  try {
+    await fetch(`${API_BASE_URL}/api/render-timings`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...apiHeaders(accessToken),
+      },
+      body: JSON.stringify(payload),
+      keepalive: true,
+    });
+  } catch {
+    // 計測の失敗は無視する。
+  }
+}
+
 export {
   createStockItem,
   deleteStockItem,
@@ -303,6 +327,7 @@ export {
   fetchHealth,
   fetchStockItems,
   HttpError,
+  postRenderTiming,
   searchImages,
   updateStockItem,
 };
