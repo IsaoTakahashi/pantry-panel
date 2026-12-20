@@ -26,6 +26,7 @@ function setup(auth: Partial<ReturnType<typeof useAuth>>) {
     initialAuthenticated: false,
     loading: false,
     groupsUnconfirmed: false,
+    sessionUnconfirmed: false,
     signInWithGoogle: vi.fn(),
     signOut: vi.fn(),
     refreshGroup: vi.fn(),

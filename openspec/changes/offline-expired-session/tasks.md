@@ -5,9 +5,9 @@
 
 ## 2. 実装
 
-- [ ] 2.1 AuthContext に `sessionUnconfirmed`（D1, D2）と更新のやり直し（D4）を入れ、単体テストが通ることを確認する
-- [ ] 2.2 AuthGuard を D3 のとおり変え、単体テストが通ることを確認する
-- [ ] 2.3 `npm test`・`npx tsc --noEmit`・`npm run lint`・`npm run build` が通ることを確認する
+- [x] 2.1 AuthContext に `sessionUnconfirmed`（D1, D2）と更新のやり直し（D4）を入れ、単体テストが通ることを確認する
+- [x] 2.2 AuthGuard を D3 のとおり変え、単体テストが通ることを確認する
+- [x] 2.3 `npm test`・`npx tsc --noEmit`・`npm run lint`・`npm run build` が通ることを確認する
 
 ## 3. 確認
 
