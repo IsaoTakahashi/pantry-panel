@@ -219,7 +219,8 @@ test.describe("Service Worker", () => {
 
   // Issue #360: /stock-items の HTML は StaleWhileRevalidate。sw project は認証
   // を持たないので、保存済みの一覧を CacheStorage に直接置いて確かめる（S-8 と
-  // 同じ手法）。未ログインの裏の取り直しは middleware の 307 → /login になり、
+  // 同じ手法）。未ログイン（セッション cookie なし）の裏の取り直しは next.config の
+  // redirects による 307 → /login になり（#362 で middleware から移った）、
   // SW には opaqueredirect として届く。これは「拒否」なので保存済みの一覧は
   // 上書きされずに消える。認証付きで在庫が保存される経路は単体テスト
   // （src/lib/stockItemsPageCache.test.ts）、tasks 7.2 の手動確認、8.1 の本番計測で見る。
@@ -282,7 +283,7 @@ test.describe("Service Worker", () => {
 
       await page.goto("/stock-items");
 
-      // NetworkFirst なら middleware の転送で /login に着き、#planted は出ない
+      // NetworkFirst なら 307 の転送で /login に着き、#planted は出ない
       await expect(page.locator("#planted")).toHaveText(PLANTED_MARKER);
       expect(new URL(page.url()).pathname).toBe("/stock-items");
     });

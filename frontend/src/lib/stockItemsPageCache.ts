@@ -59,8 +59,11 @@ export const stockItemsPageCachePlugin: SerwistPlugin = {
   // Supplying our own cacheWillUpdate drops Serwist's default plugin that
   // stores 200 and status 0, so every case is decided here.
   cacheWillUpdate: async ({ response, state }) => {
-    // opaqueredirect (status 0): the middleware sent an unauthenticated user
-    // to /login. Not storable, and the saved list must go.
+    // opaqueredirect (status 0): the next.config redirect rule sent a request
+    // without a session cookie to /login. Not storable, and the saved list
+    // must go. An expired token is not a redirect: SSR renders 200 without
+    // initial items (no marker), so the saved list stays and the page's own
+    // fetch refreshes the token.
     if (response.status === 0) {
       await clearStockItemsPageCache();
       return null;

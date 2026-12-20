@@ -16,8 +16,11 @@ import {
 // - SSR without initialItems (token unreadable etc.) renders no marker
 // - getInitialStockItems() calls redirect("/auth/clear-session"), which in
 //   production comes back as HTTP 200 with NEXT_REDIRECT in the body
-// - middleware sends unauthenticated users to /login with a real 3xx, which a
-//   navigation fetch in the SW sees as an opaqueredirect (status 0)
+// - without a session cookie, the next.config redirect rule sends /stock-items
+//   to /login with a real 307, which a navigation fetch in the SW sees as an
+//   opaqueredirect (status 0)
+// - with an expired access token, SSR skips the API and renders without
+//   initial items (the no-marker fixture), not a redirect
 const STOCK_HTML = `<!DOCTYPE html><html><body><div class="min-h-screen" data-stock-snapshot-at="1766200000000"><header>Pantry Panel</header><article>醤油</article></div><script>self.__next_f.push([1,"..."])</script></body></html>`;
 const NO_INITIAL_ITEMS_HTML = `<!DOCTYPE html><html><body><div class="min-h-screen"><header>Pantry Panel</header><p>Loading...</p></div></body></html>`;
 const redirectHtml = (to: string) =>
@@ -121,7 +124,7 @@ function htmlResponse(body: string, status = 200): Response {
 }
 
 // Response cannot be constructed with status 0, so model what a navigation
-// fetch with redirect: "manual" hands the SW for a middleware 307 to /login.
+// fetch with redirect: "manual" hands the SW for the cookie-less 307 to /login.
 function opaqueRedirectResponse(): Response {
   const fake = {
     type: "opaqueredirect",

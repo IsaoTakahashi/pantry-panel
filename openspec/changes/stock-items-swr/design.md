@@ -10,6 +10,8 @@
 - API の失敗は `HttpError`（`status` 付き）。ネットワーク失敗は `TypeError` などそれ以外の例外
 - 本番の page の `redirect()` は 200 + 本文の `NEXT_REDIRECT` で返る
 - E2E の `sw` project は SW を有効にするが、認証の storageState を持たない
+- `/stock-items` は middleware を通らない（#362、sliding-refresh-skip-middleware）。セッション cookie が無いときは `next.config.ts` の redirects が 307 で `/login` へ送る。cookie はあるがアクセストークンが期限切れなら、SSR は Go API を呼ばずに初期在庫なし（200）で描画し、クライアントがトークンを更新して取得する。クライアントはトークンが寿命の半分を過ぎると裏で更新する（スライディング更新）
+- `/stock-items` の初回描画時間を実ユーザーから集めている（#365、render-timing-rum）。終点は first-contentful-paint
 
 ## Goals / Non-Goals
 
@@ -20,7 +22,7 @@
 
 **Non-Goals:**
 - `/stock-items` 以外のドキュメントの戦略変更
-- 操作後の全件再取得の削減、middleware の除外、HTML の軽量化（別 Issue）
+- 操作後の全件再取得の削減、HTML の軽量化（別 Issue）。middleware の除外は #362 で済んでいる
 - JS 無効時の古さの印（印は hydration 後に出す。JS 無効でも在庫一覧そのものは出る）
 
 ## Decisions
@@ -39,14 +41,16 @@ Serwist 標準の `StaleWhileRevalidate` を使う。navigation preload の応�
 
 本文の判定は純粋関数（例: `isCacheableStockItemsHtml(text)`）にして単体テストする。本文の読み取り（約 260KB）は裏の取り直しの中で行うので、表示までの時間には乗らない。
 
-代替案: 応答ヘッダーで印を付ける。App Router の page からはヘッダーを付けられず、middleware で付けると在庫の有無が分からないので採らない。
+代替案: 応答ヘッダーで印を付ける。App Router の page からはヘッダーを付けられず、`/stock-items` は middleware も通らない（#362）ので採らない。
 
 ### D3. 裏の取り直しが拒否による転送なら、保存済みエントリを消す
 
 同じ `cacheWillUpdate` で、次のどれかなら保存せず、`pantry-stock-items-page` のエントリを削除する。
 
 - 本文が `/auth/clear-session`・`/login`・`/no-group` への `NEXT_REDIRECT`（実際の SSR の転送先は `/auth/clear-session`）
-- opaqueredirect（status 0）。middleware の `/login` への 307 はこの形で SW に届く
+- opaqueredirect（status 0）。セッション cookie が無いときの `next.config.ts` の redirects による `/login` への 307 はこの形で SW に届く（#362 より前は middleware の 307 だった。形は同じ）
+
+アクセストークンの期限切れは転送ではない。SSR は初期在庫なしの 200 を返すので、目印がなく保存されず、保存済みのエントリも残す。画面はそのエントリから表示し、D5 の取得の中でトークンを更新する（`getSession()` が期限切れのトークンを更新し、更新できなければ D5 の 401 の扱いになる）。
 
 自前の `cacheWillUpdate` を付けると Serwist 標準の「200 と status 0 を保存する」プラグインは外れるので、status 0 は明示的に拒否する。画面の移動は D5 の API 拒否で行う（401 のみ。403 は消去だけで、移動は AuthGuard）。SW から画面へのメッセージは使わない（同じ状況で画面側の API 取得も 401/403 になるため、移動の契機は 1 つで足りる）。`/no-group` へはサーバーではなく AuthGuard が画面側で移すので、その経路は D5 の 403 による消去で拾う。
 
@@ -72,6 +76,8 @@ Serwist 標準の `StaleWhileRevalidate` を使う。navigation preload の応�
 古い一覧は、最初に受け取ったときの groupId に結びつく。`effectiveGroupId` がそれと変わったら、古い一覧と印を捨てて通常の取得（Loading）にする（推測 groupId が 403 になり別のグループに確定する場合も同じ）。`accessToken` だけが変わったときは古い表示を続ける。
 
 古くないとき（新しい HTML）は今までどおり最初の取得を飛ばす。
+
+取得 effect はトークンの値ではなく「トークンがあるか」に依存し、取得は常に最新のトークンを ref から読む（#362 のスライディング更新でトークンだけが変わったときに全件を取り直さないため）。古い表示中にトークンだけが変わっても新しい取得は始めず、進行中の取得の結果で印を消す。D5 の 401 の更新とスライディング更新が重なっても、supabase-js がロックで直列にし、後の更新は回転済みのリフレッシュトークンを使うので、余分な更新が 1 回増えるだけで済む。
 
 ### D6. 取得の順序ガードを 1 本の連番にまとめる
 
@@ -106,6 +112,8 @@ Serwist 標準の `StaleWhileRevalidate` を使う。navigation preload の応�
 - [保存済み HTML の破棄漏れで前のユーザー・グループの在庫が出る] → 破棄を 1 関数にまとめ、サインアウト・切り替え・ログイン成功の 3 か所をテストで固定する。漏れても D5 の取得で 403/置き換えになる
 - [hydration 不一致] → 判定は effect で行い、render では `renderedAt` の値だけを使う
 - [E2E の `sw` project は認証を持たない] → SW の判定ロジックは純粋関数の単体テストで固め、認証付きの SW 挙動は本番での計測（tasks の最後）で確かめる。E2E に認証付き SW を足すかは test-design が判断する
+
+- [初回描画時間（#365）の意味が変わる] → 保存済み HTML から出た表示では、first-contentful-paint は古い一覧が描かれた時刻になる。これはこの変更が縮めたい「最初の在庫が見えるまで」そのものなので、計測は変えない。ただし保存済み HTML から出た回とネットワークから出た回を区別する列は無い。どちらも `swControlled` は true になる。保存済み HTML から出た回は `responseStart` がネットワークの往復を含まず小さくなるので、集計ではそれで見分ける（推測。8.1 の本番計測で確かめる）。列を足すかは計測結果を見て別 Issue で判断する
 
 ## Migration Plan
 

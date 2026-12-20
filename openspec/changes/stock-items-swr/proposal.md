@@ -63,7 +63,7 @@
 
 - 認証付きで在庫が描画された HTML を SW に保存させるには、SSR が Go API を呼ぶ必要がある。ローカルでは `go run` の backend（Supabase pooler の接続を握る）が要り、`page.route` は SSR のサーバー側の取得も SW が出す取得も横取りできない。mock API に差し替えても、検証できるのは結局「目印のある HTML が保存されるか」で、これはプラグインの単体テストで確かめられる
 - `sw` project は CI で走っていない。認証付きの spec を足しても、CI の安全網にはならず、手元で backend を起動する手間だけが増える
-- 認証なしでも、未ログインの `/stock-items` は middleware の 307 → `/login` になる。保存済みの一覧を置いておけば、「SW が保存済み HTML を即返す」「裏の取り直しが転送なら保存を消す（上書きしない）」「オフラインでも返る」を実ブラウザ・実 SW で確かめられる
+- 認証なしでも、未ログイン（セッション cookie なし）の `/stock-items` は `next.config.ts` の redirects による 307 → `/login` になる（#362 で middleware から移った）。保存済みの一覧を置いておけば、「SW が保存済み HTML を即返す」「裏の取り直しが転送なら保存を消す（上書きしない）」「オフラインでも返る」を実ブラウザ・実 SW で確かめられる
 - 認証付きの通し（保存 → 2 回目に即表示 → 印 → 最新で消える）は tasks 7.2 の手動確認と 8.1 の本番計測で確かめる
 - 補足: `.auth/user.json` の cookie は `domain: localhost` で port を区別しないため、将来 `sw` project に `storageState` を与えれば認証付きにできる（localStorage は origin ごとなので active group は cookie 側に頼る）。backend が要る点は変わらない
 
@@ -144,7 +144,7 @@
 ---
 
 #### S-4: 転送やエラーの応答は保存されない
-**Given:** 裏の取り直しの応答が、転送（SSR の `redirect("/auth/clear-session")` は 200 + 本文 `NEXT_REDIRECT`、middleware の `/login` 行きは 307 で SW には opaqueredirect / status 0）、5xx、初期在庫なしの描画のいずれか
+**Given:** 裏の取り直しの応答が、転送（SSR の `redirect("/auth/clear-session")` は 200 + 本文 `NEXT_REDIRECT`、セッション cookie が無いときの `next.config.ts` の redirects による `/login` 行きは 307 で SW には opaqueredirect / status 0）、5xx、初期在庫なしの描画（アクセストークンが期限切れで SSR が Go API を呼ばなかった場合を含む）のいずれか
 **When:** SW の `cacheWillUpdate` が応答を受ける
 **Then:** 保存しない。初期在庫なし・5xx では既存の保存を残し、転送では既存の保存を消す（D3）
 
