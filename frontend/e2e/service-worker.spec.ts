@@ -298,10 +298,13 @@ test.describe("Service Worker", () => {
     }) => {
       await waitForController(page);
       await plantStockItems(page);
+      await page.goto("/stock-items");
+      await expect(page.locator("#planted")).toBeVisible();
+      await plantStockItems(page);
 
       await context.setOffline(true);
       try {
-        await page.goto("/stock-items");
+        await page.reload();
         await expect(page.locator("#planted")).toHaveText(PLANTED_MARKER);
       } finally {
         await context.setOffline(false);
