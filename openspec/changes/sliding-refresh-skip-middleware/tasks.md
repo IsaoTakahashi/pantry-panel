@@ -33,6 +33,9 @@
 - [x] 6.3 `AuthContext` のテストを書く: 起動時に必要なら idle 後に `refreshSession()` が 1 回呼ばれる。不要なら呼ばれない。`visibilitychange` で表示に戻ったときにも判定する。実行中は重ねて呼ばない。失敗しても session は消えない
 - [x] 6.4 `AuthContext` に実装する
 
+- [x] 6.5 `useStockItems` はトークンを ref で持ち、取得 effect の依存から外す（トークンの差し替えだけでは Loading にならず、再取得もしない。テスト先行）
+- [x] 6.6 スライディング更新に最低間隔（成功から `max((exp - iat) / 2, 10 分)`）と、解決しない `refreshSession()` の 30 秒での解除を足す（テスト先行）
+
 ## 7. E2E とドキュメント
 
 - [x] 7.1 テスト設計（proposal.md の「ユーザーシナリオとテスト設計」）に沿って E2E を追加・更新する（cookie なしで `/stock-items` → `/login`、JS 無効のログイン済みで在庫が初期 HTML に入る、期限切れのトークンで在庫が表示されて `/login` へ飛ばされない など）
