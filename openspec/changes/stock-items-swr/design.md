@@ -1,0 +1,107 @@
+## Context
+
+動機は proposal.md の Why、ユーザーの判断と試作の結果は `docs/superpowers/specs/2026-12-20-stock-items-swr-design.md` にある。ここではそれを前提に作り方を決める。
+
+今の構造で関係する点:
+
+- `frontend/src/sw.ts` は Serwist。ドキュメントは全部 1 つの NetworkFirst 規則（`pantry-document-pages`、3 秒タイムアウト、`navigationPreload: true`）。全チャンクは precache 済み
+- `page.tsx` は Suspense 境界なしで `getInitialStockItems()` を await し、`StockItemsClient` に `initialItems`（`StockItem[] | null`）を渡す。`null` はトークンが読めない等で SSR が在庫を取れなかったとき
+- `useStockItems` は `initialItems` が非 null なら最初の取得を飛ばす（`consumedInitialItemsRef`）。最新への差し替えは `useStockItemsRealtime` の SUBSCRIBED 時の `handleRealtimeChange` に頼っている。この再取得はメインの取得と取り消しガードを共有していない（Issue #338 の原因の一つ）
+- API の失敗は `HttpError`（`status` 付き）。ネットワーク失敗は `TypeError` などそれ以外の例外
+- 本番の page の `redirect()` は 200 + 本文の `NEXT_REDIRECT` で返る
+- E2E の `sw` project は SW を有効にするが、認証の storageState を持たない
+
+## Goals / Non-Goals
+
+**Goals:**
+- 保存済み HTML がある 2 回目以降の表示で、最初の在庫カードまでデスクトップ中央値 約 22ms
+- 古さの判定は描画時刻の比較だけで行い、SW に HTML の書き換えを入れない
+- 画面側の取得の順序ガードを 1 か所にまとめ、マウント時の取得と SUBSCRIBED の再取得が重なっても古い応答で上書きしない
+
+**Non-Goals:**
+- `/stock-items` 以外のドキュメントの戦略変更
+- 操作後の全件再取得の削減、middleware の除外、HTML の軽量化（別 Issue）
+- JS 無効時の古さの印（印は hydration 後に出す。JS 無効でも在庫一覧そのものは出る）
+
+## Decisions
+
+### D1. `/stock-items` 専用の StaleWhileRevalidate 規則を既存のドキュメント規則の前に置く
+
+`sw.ts` の runtimeCaching に、`request.destination === "document"` かつ `url.pathname === "/stock-items"` に一致する規則を追加し、既存の NetworkFirst 規則より前に置く。キャッシュ名は `pantry-stock-items-page`（既存の `pantry-document-pages` と分け、破棄を 1 つの `caches.delete` で済ませるため）。キャッシュキーは `cacheKeyWillBeUsed` で検索文字列を落とした `/stock-items` に揃え、エントリを常に 1 件にする。
+
+Serwist 標準の `StaleWhileRevalidate` を使う。navigation preload の応答は Serwist の strategy handler が消費する（試作で確認済み）。
+
+代替案: SW の fetch ハンドラを自前で書く。キャッシュ・preload・waitUntil の扱いを自前で持つことになり、得るものがないので採らない。
+
+### D2. 保存してよい応答は HTML 中の目印で判定する
+
+`StockItemsClient` は `initialItems` が非 null のときだけ、描画時刻を持つ要素（`data-stock-snapshot-at="<epoch ms>"`）を出す。SW の `cacheWillUpdate` プラグインは、ステータス 200 かつ本文にこの目印があるときだけ保存を許す。`NEXT_REDIRECT` の応答、エラー、`initialItems` が null の描画には目印がないので保存されず、既存のエントリも上書きされない（Serwist の `cacheWillUpdate` が null を返すと書き込まれない）。
+
+本文の判定は純粋関数（例: `isCacheableStockItemsHtml(text)`）にして単体テストする。本文の読み取り（約 260KB）は裏の取り直しの中で行うので、表示までの時間には乗らない。
+
+代替案: 応答ヘッダーで印を付ける。App Router の page からはヘッダーを付けられず、middleware で付けると在庫の有無が分からないので採らない。
+
+### D3. 裏の取り直しがログイン画面・グループなし画面への転送なら、保存済みエントリを消す
+
+同じ `cacheWillUpdate`（または `fetchDidSucceed`）で、本文が `/login` か `/no-group` への `NEXT_REDIRECT` だったら `pantry-stock-items-page` のエントリを削除する。画面の移動は D5 の API 拒否で行う。SW から画面へのメッセージは使わない（同じ状況で画面側の API 取得も 401/403 になるため、移動の契機は 1 つで足りる）。
+
+### D4. 描画時刻を SSR で埋め込み、hydration 後に古さを判定する
+
+`page.tsx` は `getInitialStockItems()` の後で `renderedAt = Date.now()` を取り、`StockItemsClient` に渡す（cookies 読み取りの後なので Cache Components の制約に触れない。builder は dev で検証エラーが出ないことを確認する）。RSC ペイロードにも同じ値が載るので、保存済み HTML からの hydration でも値は一致する。
+
+古さの判定は render 中ではなく mount 後の effect で行う（render 中に `Date.now()` を読むと hydration の不一致になる）。`Date.now() - renderedAt >= STALE_THRESHOLD_MS` なら古い。しきい値は 10 秒（ネットワーク経由の新しい HTML は描画から表示まで 1 秒もかからないため、誤判定しない余裕を取る）。
+
+文言: 1 分未満「たった今」、60 分未満「N分前」、24 時間未満「N時間前」、それ以上「N日前」。
+
+代替案: SW が返すときに印を付ける（案 2）、毎回印を出す（案 3）。ユーザーが案 1 を選んだ（設計書）。
+
+### D5. 古いときはマウント直後に取得し、結果で印を消すか画面を移す
+
+`useStockItems` に `isStale`（D4 の判定結果）を入れる。古いときは `initialItems` があっても最初の取得を飛ばさない。結果ごとの扱い:
+
+- 成功: 一覧を置き換え、`isStale` を false にする
+- `HttpError` の 401（更新済みトークンでも 401）/ 403: `pantry-stock-items-page` を消し、403 はグループなし画面、401 はログイン画面へ移す。既存のサインアウト経路があればそれを使う
+- それ以外（ネットワーク失敗など）: 一覧と印をそのまま残し、ページ全体のエラーに切り替えない
+
+古くないとき（新しい HTML）は今までどおり最初の取得を飛ばす。
+
+### D6. 取得の順序ガードを 1 本の連番にまとめる
+
+メインの取得、Realtime の再取得、D5 の取得のすべてで、開始時に連番を進め、応答時に自分が最新の番号でなければ捨てる。古い在庫の表示中は D5 の取得と SUBSCRIBED の再取得がほぼ同時に走るが、どちらの応答も同じ時点以降のデータなので、後に始めた方を採れば正しい。これで Issue #338 の順不同上書きをこの変更で悪化させない（部分的には直る）。
+
+代替案: SUBSCRIBED の再取得を古い表示の間だけ抑止する。Realtime 側に画面の状態を持ち込むことになり、抑止の解除漏れで取りこぼしが起きうるので採らない。
+
+### D7. 破棄は画面から `caches.delete` を呼ぶ 1 つの関数にまとめる
+
+`clearStockItemsPageCache()`（`caches` がない環境では何もしない）を用意し、次の場所から呼ぶ:
+
+- `AuthContext` の `signOut`（Supabase のサインアウトより前に await する）
+- `AuthContext` の `switchGroup`（グループ cookie の更新と同時）
+- ログイン成功時（別ユーザーのログインに備え、ユーザーが変わったかに関係なく消す）
+- `/auth/clear-session` へ移る前（画面側で呼べる経路のみ。サーバー側の route だけで終わる経路は D5 の拒否で拾う）
+- D3（SW 内）と D5
+
+代替案: `Clear-Site-Data: "cache"` ヘッダー。precache と静的アセットのキャッシュまで消え、次回の表示が遅くなるので採らない。SW へのメッセージ: SW の制御前や更新中に届かない場合があるので採らない。
+
+### D8. 印の見た目は案 D
+
+ヘッダーのグループ名の近くに小さなバッジ（スピナー + 文言）、ヘッダー直下に高さ 2〜3px の teal の読み込みバー、一覧を `opacity: .55` 前後に落とす。モックは `.superpowers/brainstorm/93325-1797724277/content/stale-indicator.html`。圏外で取得に失敗した後もバッジ・バー・減光は残す（スピナーを止めるかは builder の判断）。`prefers-reduced-motion` ではスピナーとバーのアニメーションを止める。
+
+## Risks / Trade-offs
+
+- [端末の時計が大きくずれていると、新しい HTML でも印が出る、または古い HTML で印が出ない] → 前者は最新取得の成功で消える。後者は最新取得で一覧が置き換わるので、古い在庫が残り続けることはない
+- [1 回の表示で Go API の在庫取得が 2 回になる] → 家庭用の規模で許容（設計書）。Supabase pooler の接続数は Go 側のプールで上限がかかる
+- [デプロイ直後、新しい SW が制御を取った後に古い HTML が古いチャンクを要求する] → 古いチャンクは precache に残る。失敗しても既存の chunkLoadRecovery が全キャッシュを消して 1 回リロードする。試作で 2 回再現して壊れなかった
+- [保存済み HTML の破棄漏れで前のユーザー・グループの在庫が出る] → 破棄を 1 関数にまとめ、サインアウト・切り替え・ログイン成功の 3 か所をテストで固定する。漏れても D5 の取得で 403/置き換えになる
+- [hydration 不一致] → 判定は effect で行い、render では `renderedAt` の値だけを使う
+- [E2E の `sw` project は認証を持たない] → SW の判定ロジックは純粋関数の単体テストで固め、認証付きの SW 挙動は本番での計測（tasks の最後）で確かめる。E2E に認証付き SW を足すかは test-design が判断する
+
+## Migration Plan
+
+- 追加の設定・依存・バックエンドの変更はない。マージで本番に出る
+- 既存端末は新しい SW の install 後、最初の `/stock-items` 表示でエントリができ、次回から即表示になる
+- ロールバック: revert して再デプロイ。旧 SW に戻ると `pantry-stock-items-page` は使われなくなるだけで害はない（残っても読まれない）
+
+## Open Questions
+
+- 公開後、スマホ想定（CPU 4 倍遅く）で 22ms を超える場合に HTML を軽くするかは、計測結果を見てから別 Issue で判断する
