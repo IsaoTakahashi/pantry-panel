@@ -1,30 +1,19 @@
-import { stringFromBase64URL } from "@supabase/ssr";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { ACTIVE_GROUP_COOKIE_NAME } from "@/lib/activeGroupCookie";
 import { fetchStockItems, HttpError } from "@/lib/api";
+import { isExpiredAt, readJwtClaims } from "@/lib/jwtClaims";
 import { readAccessTokenFromCookies } from "@/lib/sessionCookie";
 import type { StockItem } from "@/types/stockItem";
-
-// JWT payload の exp（秒）を読む。署名検証はしない（401 の分岐判定専用で、
-// トークンの正当性は Go API が決める）。読み取れなければ null。
-function readJwtExp(token: string): number | null {
-  try {
-    const payload = token.split(".")[1];
-    if (!payload) return null;
-    const parsed: unknown = JSON.parse(stringFromBase64URL(payload));
-    const exp = (parsed as { exp?: unknown } | null)?.exp;
-    return typeof exp === "number" && Number.isFinite(exp) ? exp : null;
-  } catch {
-    return null;
-  }
-}
 
 // stock-items ページの Server Component から呼ばれる（Issue #182）。cookie の
 // アクティブグループIDとアクセストークンで Go API を 1 回だけ呼び、商品一覧を
 // SSR HTML に埋め込む。
 //
 // 戻り値と例外:
+// - アクセストークンが期限切れ（exp <= now）のときは Go API を呼ばずに null を
+//   返す（無駄な 401 の往復を省く。クライアントがトークンを更新して取得する）。
+//   exp を読み取れないトークンは、正否を Go API に決めさせるため従来どおり呼ぶ。
 // - 401 かつトークンの exp が期限内、または exp を読み取れない場合は
 //   redirect("/auth/clear-session") により例外（NEXT_REDIRECT）を投げる。
 //   呼び出し側は try/catch で握りつぶしてはならない。
@@ -33,9 +22,10 @@ function readJwtExp(token: string): number | null {
 //   フォールバックする。
 //
 // 認証の扱い: この経路でトークンを検証するのは Go API だけである。
-// /stock-items の middleware は getSession() を使い、署名検証をせず期限切れ
-// なら更新するのみ。ここで読む JWT の exp も署名検証なしのデコードであり、
-// 信頼の根拠ではない（401 を受けたあとの分岐判定にのみ使う）。
+// /stock-items は middleware を通らない（matcher から除外。トークンの更新は
+// クライアントが行う）。ここで読む JWT の exp は署名検証なしのデコードであり、
+// 信頼の根拠ではない（Go API を呼ぶかの事前判定と、401 を受けたあとの分岐
+// 判定にのみ使う）。
 // Supabase クライアントは生成せず、readAccessTokenFromCookies() で cookie を
 // 直接パースする。
 export async function getInitialStockItems(): Promise<StockItem[] | null> {
@@ -71,6 +61,14 @@ export async function getInitialStockItems(): Promise<StockItem[] | null> {
   }
   if (!accessToken) return null;
 
+  const { exp } = readJwtClaims(accessToken);
+  if (exp !== null && isExpiredAt(exp, Math.floor(Date.now() / 1000))) {
+    console.log(
+      "getInitialStockItems: skipping fetch, access token expired (client will refresh)",
+    );
+    return null;
+  }
+
   const fetchStart = performance.now();
   try {
     return await fetchStockItems(accessToken, activeGroupId);
@@ -79,8 +77,11 @@ export async function getInitialStockItems(): Promise<StockItem[] | null> {
       // Go API の 401 がトークン無効の根拠。期限切れ（exp <= now）は一時的な
       // 更新失敗の可能性があるため null でクライアント取得に任せ、期限内 or
       // exp 不明なら確定的に無効としてセッションを消して /login へ送る。
-      const exp = readJwtExp(accessToken);
-      if (exp !== null && exp <= Math.floor(Date.now() / 1000)) {
+      const { exp: currentExp } = readJwtClaims(accessToken);
+      if (
+        currentExp !== null &&
+        isExpiredAt(currentExp, Math.floor(Date.now() / 1000))
+      ) {
         console.log(
           "getInitialStockItems: 401 with expired token, returning null",
         );
