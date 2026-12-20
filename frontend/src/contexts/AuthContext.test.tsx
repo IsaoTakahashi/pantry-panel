@@ -1,4 +1,5 @@
 import { stringToBase64URL } from "@supabase/ssr";
+import { AuthRetryableFetchError } from "@supabase/supabase-js";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import { StrictMode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -181,6 +182,23 @@ describe("AuthContext", () => {
       expect(screen.getByText("authenticated:我が家")).toBeInTheDocument(),
     );
     expect(fetchMyGroups).toHaveBeenCalledWith("tok");
+  });
+
+  // 回帰の確認（sliding-refresh-skip-middleware e2e-design.md S-8）。変更の前後
+  // どちらでも green: 一時障害で getSession() がセッション無しで解決しても、
+  // AuthContext は /login へ遷移させない（遷移は middleware / リダイレクト規則・
+  // AuthGuard の担当）。スライディング更新を足すときに遷移を混ぜないための確認。
+  it("getSession が一時障害（retryable）でセッション無しで解決しても /login へ遷移しない", async () => {
+    mockGetSession.mockResolvedValue({
+      data: { session: null },
+      error: new AuthRetryableFetchError("network", 0),
+    });
+    renderWithAuth();
+    await waitFor(() =>
+      expect(screen.getByText("anonymous:no-group")).toBeInTheDocument(),
+    );
+    expect(mockPush).not.toHaveBeenCalled();
+    expect(mockReplace).not.toHaveBeenCalled();
   });
 
   it("グループ未所属のとき no-group を表示する", async () => {
