@@ -19,12 +19,12 @@
 ## 3. 実ブラウザでの検証
 
 - [x] 3.1 `playwright.config.ts` に WebKit のプロジェクトを追加する（`render-timing.spec.ts` だけを実行）。`npx playwright test --project=<名前> --list` で対象が 1 ファイルであることを確認する
-- [ ] 3.2 `e2e/render-timing.spec.ts` を追加する。`/stock-items` を開き、`POST /api/render-timings` が 1 回だけ送られ、3 値が正の数で `fcpMs >= responseStartMs` を満たすことを、Chromium（`mock`）と WebKit の両方で確認する。レスポンスのステータスは検証しない（テスト用 DB に 012 が未適用でも通るようにするため）
-- [ ] 3.3 `.github/workflows/e2e.yml` に WebKit のプロジェクトを実行するステップを追加し、PR の GitHub Actions で通ることを確認する
+- [x] 3.2 `e2e/render-timing.spec.ts` を追加する。`/stock-items` を開き、`POST /api/render-timings` が 1 回だけ送られ、3 値が正の数で `fcpMs >= responseStartMs` を満たすことを、Chromium（`mock`）と WebKit の両方で確認する。レスポンスのステータスは検証しない（テスト用 DB に 012 が未適用でも通るようにするため）
+- [x] 3.3 `.github/workflows/e2e.yml` に WebKit のプロジェクトを実行するステップを追加し、PR の GitHub Actions で通ることを確認する
 
 ## 4. 運用と完了確認
 
 - [x] 4.1 `docs/operations.md` に、マイグレーション適用の手順と、p50・p75・件数を出す SQL を追記する。SQL をテストデータで実行して結果を確認する
 - [x] 4.2 新規ファイルだけにミューテーションテスト（Stryker、Go は対象外）を 1 回実行し、生き残ったミュータントの内容を PR に書く。テストの追加が必要なら追加する。CI には入れない（結果: 83% → 92%。残りの 11 件は同値または二重の防御で、内容は PR に記載）
-- [ ] 4.3 PR を作り、GitHub Actions（frontend / backend / e2e）がすべて通ることを確認する
+- [x] 4.3 PR を作り、GitHub Actions（frontend / backend / e2e）がすべて通ることを確認する
 - [ ] 4.4 本番に 012 を適用してからマージし、実機で `/stock-items` を開いて、行が保存されることを SQL で確認する
