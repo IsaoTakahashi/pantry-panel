@@ -39,6 +39,15 @@ function landedOnTargetPath(): boolean {
   }
 }
 
+/**
+ * 自動操作されたブラウザ（Playwright など）か。CI の E2E は本番の API に向けて
+ * /stock-items を開くため、送ると実ユーザーの分布に混ざる（Issue #368）。
+ * 計測そのものを検証する E2E は、この値を上書きして送らせる。
+ */
+function isAutomated(): boolean {
+  return navigator.webdriver === true;
+}
+
 function readEnvironment() {
   return classifyEnvironment({
     coarsePointer: window.matchMedia("(pointer: coarse)").matches,
@@ -74,7 +83,7 @@ export function useRenderTiming(accessToken: string | undefined) {
 
   useEffect(() => {
     const collector = createRenderTimingCollector({
-      eligible: landedOnTargetPath(),
+      eligible: landedOnTargetPath() && !isAutomated(),
       send: sendTiming,
     });
     collectorRef.current = collector;

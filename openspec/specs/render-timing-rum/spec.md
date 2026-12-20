@@ -20,6 +20,10 @@
 - **WHEN** `first-contentful-paint` が記録される前にページが非表示になる
 - **THEN** 値は送信されない
 
+#### Scenario: 自動操作されたブラウザでは送信しない
+- **WHEN** `navigator.webdriver` が true のブラウザ（CI の E2E など）で `/stock-items` を直接開く
+- **THEN** 値は送信されない
+
 #### Scenario: 送信の失敗は画面に影響しない
 - **WHEN** 送信が失敗する
 - **THEN** ユーザーにエラーは表示されず、在庫一覧の操作は妨げられない

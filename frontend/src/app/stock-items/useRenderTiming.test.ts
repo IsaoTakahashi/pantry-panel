@@ -91,6 +91,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  Reflect.deleteProperty(navigator, "webdriver");
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -120,6 +121,17 @@ describe("useRenderTiming", () => {
       },
       "tok",
     );
+  });
+
+  it("自動操作されたブラウザ（navigator.webdriver）では送らない（CI の E2E が本番に行を入れない）", () => {
+    stubBrowser({ landingUrl: "https://app.example.com/stock-items" });
+    Object.defineProperty(navigator, "webdriver", {
+      configurable: true,
+      value: true,
+    });
+    renderHook(() => useRenderTiming("tok"));
+    emitFcp(800);
+    expect(postRenderTiming).not.toHaveBeenCalled();
   });
 
   it("トークンが後から届いても、届いた時点で送る", () => {
