@@ -140,9 +140,7 @@ describe("StockItemsClient", () => {
 
   it("削除ボタンをクリックし確認すると商品が削除される", async () => {
     const { fetchStockItems, deleteStockItem } = await import("@/lib/api");
-    vi.mocked(fetchStockItems)
-      .mockResolvedValueOnce(mockItems)
-      .mockResolvedValueOnce([mockItems[1]]); // 削除後は味噌だけ
+    vi.mocked(fetchStockItems).mockResolvedValueOnce(mockItems);
     vi.mocked(deleteStockItem).mockResolvedValue(undefined);
 
     const user = userEvent.setup();
@@ -197,10 +195,8 @@ describe("StockItemsClient", () => {
   it("カードをクリックして編集すると一覧が更新される", async () => {
     const { fetchStockItems, updateStockItem } = await import("@/lib/api");
     const updatedItems = [{ ...mockItems[0], name: "濃口醤油" }, mockItems[1]];
-    vi.mocked(fetchStockItems)
-      .mockResolvedValueOnce(mockItems)
-      .mockResolvedValueOnce(updatedItems);
-    vi.mocked(updateStockItem).mockResolvedValue(updatedItems[1]);
+    vi.mocked(fetchStockItems).mockResolvedValueOnce(mockItems);
+    vi.mocked(updateStockItem).mockResolvedValue(updatedItems[0]);
 
     const user = userEvent.setup();
     render(<StockItemsClient initialItems={null} renderedAt={Date.now()} />);
@@ -232,9 +228,7 @@ describe("StockItemsClient", () => {
   it("トグルボタンをクリックするとwantToBuyが反転し一覧が更新される", async () => {
     const { fetchStockItems, updateStockItem } = await import("@/lib/api");
     const toggledItems = [{ ...mockItems[0], wantToBuy: true }, mockItems[1]];
-    vi.mocked(fetchStockItems)
-      .mockResolvedValueOnce(mockItems)
-      .mockResolvedValueOnce(toggledItems);
+    vi.mocked(fetchStockItems).mockResolvedValueOnce(mockItems);
     vi.mocked(updateStockItem).mockResolvedValue(toggledItems[0]);
 
     const user = userEvent.setup();
@@ -371,9 +365,7 @@ describe("StockItemsClient", () => {
   it("シンプルモードで 🛒 をクリックすると wantToBuy がトグルされる", async () => {
     const { fetchStockItems, updateStockItem } = await import("@/lib/api");
     const toggledItems = [{ ...mockItems[0], wantToBuy: true }, mockItems[1]];
-    vi.mocked(fetchStockItems)
-      .mockResolvedValueOnce(mockItems)
-      .mockResolvedValueOnce(toggledItems);
+    vi.mocked(fetchStockItems).mockResolvedValueOnce(mockItems);
     vi.mocked(updateStockItem).mockResolvedValue(toggledItems[0]);
 
     const user = userEvent.setup();
@@ -517,9 +509,7 @@ describe("StockItemsClient", () => {
       updatedAt: "2026-01-03T00:00:00Z",
       sortedAt: "2026-01-03T00:00:00Z",
     };
-    vi.mocked(fetchStockItems)
-      .mockResolvedValueOnce(mockItems)
-      .mockResolvedValueOnce([...mockItems, newItem]);
+    vi.mocked(fetchStockItems).mockResolvedValueOnce(mockItems);
     vi.mocked(createStockItem).mockResolvedValue(newItem);
 
     const user = userEvent.setup();
@@ -588,9 +578,7 @@ describe("StockItemsClient", () => {
       updatedAt: "2026-01-03T00:00:00Z",
       sortedAt: "2026-01-03T00:00:00Z",
     };
-    vi.mocked(fetchStockItems)
-      .mockResolvedValueOnce(mockItems)
-      .mockResolvedValueOnce([...mockItems, newItem]);
+    vi.mocked(fetchStockItems).mockResolvedValueOnce(mockItems);
     vi.mocked(createStockItem).mockResolvedValue(newItem);
     vi.mocked(extractFromUrlStream).mockImplementation(
       async (_url, _onProgress, onDone) => {
@@ -635,9 +623,7 @@ describe("StockItemsClient", () => {
     // Scenario: D-3
     const { fetchStockItems, updateStockItem } = await import("@/lib/api");
     const updatedItems = [{ ...mockItems[0], name: "濃口醤油" }, mockItems[1]];
-    vi.mocked(fetchStockItems)
-      .mockResolvedValueOnce(mockItems)
-      .mockResolvedValueOnce(updatedItems);
+    vi.mocked(fetchStockItems).mockResolvedValueOnce(mockItems);
     vi.mocked(updateStockItem).mockResolvedValue(updatedItems[0]);
 
     const user = userEvent.setup();
@@ -666,9 +652,7 @@ describe("StockItemsClient", () => {
     // Scenario: E-2
     const { fetchStockItems, updateStockItem } = await import("@/lib/api");
     const toggledItems = [mockItems[0], { ...mockItems[1], wantToBuy: false }];
-    vi.mocked(fetchStockItems)
-      .mockResolvedValueOnce(mockItems)
-      .mockResolvedValueOnce(toggledItems);
+    vi.mocked(fetchStockItems).mockResolvedValueOnce(mockItems);
     vi.mocked(updateStockItem).mockResolvedValue(toggledItems[1]);
 
     const user = userEvent.setup();

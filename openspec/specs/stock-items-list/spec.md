@@ -2,7 +2,9 @@
 
 ## Purpose
 TBD - created by archiving change phase1-stock-items-crud. Update Purpose after archive.
+
 ## Requirements
+
 ### Requirement: Display stock items list
 The system SHALL display all stock items on the main page, ordered by sorted_at descending. Items MAY be filtered by user-controlled criteria (search text, wantToBuy, category).
 
@@ -149,12 +151,12 @@ The system SHALL provide a fixed list of categories for selection.
 #### Scenario: wantToBuy を true にすると先頭に移動する
 - **WHEN** ユーザーがトグルボタンをクリックして wantToBuy が false から true になる
 - **THEN** `PATCH /api/stock-items/:id` が `{ wantToBuy: true }` で呼ばれる
-- **AND** 成功すると一覧が再取得され、対象商品は sorted_at DESC の並びで先頭に来る
+- **AND** 成功すると、一覧を全件取り直さずに API が返した商品で置き換え、対象商品は sorted_at DESC の並びで先頭に来る
 
 #### Scenario: wantToBuy を false にしても順序は変わらない
 - **WHEN** ユーザーがトグルボタンをクリックして wantToBuy が true から false になる
 - **THEN** `PATCH /api/stock-items/:id` が `{ wantToBuy: false }` で呼ばれる
-- **AND** 成功すると一覧が再取得されるが、対象商品の位置は変わらない
+- **AND** 成功すると、一覧を全件取り直さずに API が返した商品で置き換え、対象商品の位置は変わらない
 
 #### Scenario: トグルは編集モーダルを開かない
 - **WHEN** ユーザーがトグルボタンをクリックする
@@ -166,6 +168,11 @@ The system SHALL provide a fixed list of categories for selection.
 
 - **WHEN** wantToBuy が true から false に切り替わる
 - **THEN** 削除ボタンが enabled に戻る
+#### Scenario: トグルの失敗は対象の商品だけをもとに戻す
+- **WHEN** ユーザーがトグルボタンをクリックし、`PATCH /api/stock-items/:id` が失敗する
+- **AND** その間に Realtime の再取得で他の商品の変更が一覧に反映されている
+- **THEN** 対象商品の wantToBuy だけが押す前の値に戻る
+- **AND** 他の商品の変更は一覧に残る
 
 ### Requirement: Root URL は /stock-items にリダイレクトする
 `/` にアクセスすると `/stock-items` に SHALL リダイレクトする。Create Next App のボイラープレート画面は表示しない MUST。
@@ -314,4 +321,3 @@ The system SHALL use an in-app `ConfirmDialog` component for delete confirmation
 #### Scenario: Cancel in ConfirmDialog aborts deletion
 - **WHEN** the user clicks "キャンセル" in the ConfirmDialog
 - **THEN** the dialog closes and the item is NOT deleted
-

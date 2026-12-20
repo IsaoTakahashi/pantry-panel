@@ -12,6 +12,11 @@ import { refreshAccessToken } from "@/lib/supabaseClient";
 import { useStockItemsRealtime } from "@/lib/useStockItemsRealtime";
 import type { StockItem } from "@/types/stockItem";
 import { isSnapshotStale } from "./snapshotAge";
+import {
+  addStockItem,
+  removeStockItem,
+  replaceStockItem,
+} from "./stockItemsList";
 
 type Prefill = {
   name: string;
@@ -180,6 +185,28 @@ export function useStockItems(
       setStaleAgeMs(null);
     },
     [],
+  );
+
+  // 変更の成功を手元の一覧に反映する。取得と同じ通し番号に乗せるので、書き換え
+  // より前に始めた取得の応答は applyFetched で捨てられる（Issue #371, D2）。
+  // 進行中の取得があったときは、その取得が運んだ他の端末の変更を失わないよう、
+  // 書き換えのあとに取り直す。
+  const applyLocal = useCallback(
+    (
+      groupId: string | undefined,
+      update: (prev: StockItem[]) => StockItem[],
+    ) => {
+      if (groupId !== effectiveGroupIdRef.current) return;
+      const pending = latestFetchRef.current > lastAppliedRef.current;
+      lastAppliedRef.current = ++latestFetchRef.current;
+      setItems((prev) => update(prev));
+      if (!pending || !groupId) return;
+      const fetchId = ++latestFetchRef.current;
+      fetchStockItems(accessTokenRef.current, groupId)
+        .then((data) => applyFetched(fetchId, groupId, data))
+        .catch(() => {});
+    },
+    [applyFetched],
   );
 
   const onAccessDeniedRef = useRef(onAccessDenied);
@@ -416,6 +443,23 @@ export function useStockItems(
 
   useStockItemsRealtime(handleRealtimeChange);
 
+  // 古い一覧の表示中は、手元の書き換えで通し番号を進めると裏の取り直しが捨てられ
+  // 印が消えなくなる。全件を取り直して反映する（D3）。
+  const applyMutation = async (
+    update: (prev: StockItem[]) => StockItem[],
+  ): Promise<void> => {
+    if (staleActiveRef.current) {
+      const fetchId = ++latestFetchRef.current;
+      applyFetched(
+        fetchId,
+        effectiveGroupId,
+        await fetchStockItems(accessToken, effectiveGroupId),
+      );
+      return;
+    }
+    applyLocal(effectiveGroupId, update);
+  };
+
   const handleCreate = async (
     name: string,
     category: string,
@@ -428,29 +472,36 @@ export function useStockItems(
       accessToken,
       effectiveGroupId,
     );
+    // 画像の更新を先に済ませてから一度だけ反映する。古い表示中の取り直しが
+    // 失敗しても、画像の更新は飛ばさない。
+    let final = created;
+    let imageError: unknown;
     if (imageUrl) {
-      await updateStockItem(
-        created.id,
-        { imageUrl },
-        accessToken,
-        effectiveGroupId,
-      );
+      try {
+        final = await updateStockItem(
+          created.id,
+          { imageUrl },
+          accessToken,
+          effectiveGroupId,
+        );
+      } catch (err) {
+        imageError = err;
+      }
     }
-    const data = await fetchStockItems(accessToken, effectiveGroupId);
-    setItems(data);
+    await applyMutation((prev) => addStockItem(prev, final));
+    if (imageError !== undefined) throw imageError;
   };
 
   const handleSave = async (name: string, category: string): Promise<void> => {
     if (!editingItem) return;
     try {
-      await updateStockItem(
+      const updated = await updateStockItem(
         editingItem.id,
         { name, category },
         accessToken,
         effectiveGroupId,
       );
-      const data = await fetchStockItems(accessToken, effectiveGroupId);
-      setItems(data);
+      await applyMutation((prev) => replaceStockItem(prev, updated));
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "操作に失敗しました");
@@ -458,24 +509,26 @@ export function useStockItems(
   };
 
   const handleToggleWantToBuy = async (item: StockItem): Promise<void> => {
-    const previousItems = [...items];
     setItems((prev) =>
       prev.map((i) =>
         i.id === item.id ? { ...i, wantToBuy: !item.wantToBuy } : i,
       ),
     );
     try {
-      await updateStockItem(
+      const updated = await updateStockItem(
         item.id,
         { wantToBuy: !item.wantToBuy },
         accessToken,
         effectiveGroupId,
       );
-      const data = await fetchStockItems(accessToken, effectiveGroupId);
-      setItems(data);
+      await applyMutation((prev) => replaceStockItem(prev, updated));
       setError(null);
     } catch (err) {
-      setItems(previousItems);
+      setItems((prev) =>
+        prev.map((i) =>
+          i.id === item.id ? { ...i, wantToBuy: item.wantToBuy } : i,
+        ),
+      );
       setError(err instanceof Error ? err.message : "操作に失敗しました");
     }
   };
@@ -497,8 +550,9 @@ export function useStockItems(
         effectiveGroupId,
       );
       setConfirmDeleteItem(null);
-      const data = await fetchStockItems(accessToken, effectiveGroupId);
-      setItems(data);
+      await applyMutation((prev) =>
+        removeStockItem(prev, confirmDeleteItem.id),
+      );
       setError(null);
     } catch (err) {
       setConfirmDeleteItem(null);
@@ -521,15 +575,14 @@ export function useStockItems(
   const handleImageSelect = async (imageUrl: string | null): Promise<void> => {
     if (!imageEditingItem) return;
     try {
-      await updateStockItem(
+      const updated = await updateStockItem(
         imageEditingItem.id,
         { imageUrl },
         accessToken,
         effectiveGroupId,
       );
       setImageEditingItem(null);
-      const data = await fetchStockItems(accessToken, effectiveGroupId);
-      setItems(data);
+      await applyMutation((prev) => replaceStockItem(prev, updated));
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "操作に失敗しました");

@@ -602,9 +602,7 @@ describe("useStockItems", () => {
   describe("handleCreate", () => {
     it("handleCreate が成功すると items が更新され error が null になる", async () => {
       const createdItem = { ...mockItems[0], id: "3", name: "塩" };
-      vi.mocked(fetchStockItems)
-        .mockResolvedValueOnce(mockItems)
-        .mockResolvedValueOnce([...mockItems, createdItem]);
+      vi.mocked(fetchStockItems).mockResolvedValueOnce(mockItems);
       vi.mocked(createStockItem).mockResolvedValue(createdItem);
 
       const { result } = renderHook(() => useStockItems(...defaultArgs));
@@ -662,9 +660,7 @@ describe("useStockItems", () => {
 
     it("handleToggleWantToBuy が成功すると error が null になる", async () => {
       const toggledItem = { ...mockItems[0], wantToBuy: true };
-      vi.mocked(fetchStockItems)
-        .mockResolvedValueOnce(mockItems)
-        .mockResolvedValueOnce([toggledItem, mockItems[1]]);
+      vi.mocked(fetchStockItems).mockResolvedValueOnce(mockItems);
       vi.mocked(updateStockItem).mockResolvedValue(toggledItem);
 
       const { result } = renderHook(() => useStockItems(...defaultArgs));
@@ -694,9 +690,7 @@ describe("useStockItems", () => {
     });
 
     it("handleConfirmDelete が成功すると confirmDeleteItem が null にリセットされ items が更新される", async () => {
-      vi.mocked(fetchStockItems)
-        .mockResolvedValueOnce(mockItems)
-        .mockResolvedValueOnce([mockItems[1]]);
+      vi.mocked(fetchStockItems).mockResolvedValueOnce(mockItems);
       vi.mocked(deleteStockItem).mockResolvedValue(undefined);
 
       const { result } = renderHook(() => useStockItems(...defaultArgs));

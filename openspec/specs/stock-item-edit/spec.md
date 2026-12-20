@@ -2,7 +2,9 @@
 
 ## Purpose
 TBD - created by archiving change phase2-edit-item. Update Purpose after archive.
+
 ## Requirements
+
 ### Requirement: 商品情報編集モーダルの表示
 ユーザーは編集モーダルから商品の name と category を 1 つの画面で同時に編集できる SHALL。モーダルは現在の値で初期化され、未変更でも送信できる MUST。
 
@@ -25,7 +27,8 @@ TBD - created by archiving change phase2-edit-item. Update Purpose after archive
 #### Scenario: 編集の成功
 - **WHEN** ユーザーが値を変更して「保存」を押し、API が成功レスポンスを返す
 - **THEN** モーダルが閉じる
-- **AND** 一覧が再取得され、編集内容と更新後の並び順 (`updated_at DESC`) が反映される
+- **AND** 一覧を全件取り直さずに、API が返した商品で同じ商品のカードが置き換わる
+- **AND** 名前・カテゴリの編集では並び順は変わらない
 
 #### Scenario: 重複名のエラー
 - **WHEN** ユーザーが既存の他商品と同じ名前に変更して送信し、API が 409 を返す
@@ -45,4 +48,3 @@ TBD - created by archiving change phase2-edit-item. Update Purpose after archive
 - **THEN** モーダルが閉じる
 - **AND** API は呼び出されない
 - **AND** 商品の値は変更されない
-

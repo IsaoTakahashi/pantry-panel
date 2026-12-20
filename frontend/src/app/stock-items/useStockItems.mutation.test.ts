@@ -1,0 +1,489 @@
+import { act, renderHook, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  createStockItem,
+  deleteStockItem,
+  fetchStockItems,
+  updateStockItem,
+} from "@/lib/api";
+import { useStockItemsRealtime } from "@/lib/useStockItemsRealtime";
+import type { StockItem } from "@/types/stockItem";
+import { useStockItems } from "./useStockItems";
+
+// Issue #371: 変更 API が成功したら一覧を全件取り直さず、API の応答で手元の
+// items を書き換える。手元の書き換えも取得と同じ通し番号に乗せ、書き換えより
+// 前に始めた取得の応答は捨てる（design D2）。
+
+vi.mock("@/lib/api");
+vi.mock("@/lib/authApi");
+vi.mock("@/lib/useStockItemsRealtime");
+vi.mock("@/lib/stockItemsPageCache");
+vi.mock("@/lib/supabaseClient");
+
+function item(
+  id: string,
+  name: string,
+  sortedAt: string,
+  overrides: Partial<StockItem> = {},
+): StockItem {
+  return {
+    id,
+    name,
+    category: "調味料",
+    imageUrl: null,
+    sourceUrl: null,
+    wantToBuy: false,
+    createdAt: "2026-12-01T00:00:00Z",
+    updatedAt: "2026-12-01T00:00:00Z",
+    sortedAt,
+    ...overrides,
+  };
+}
+
+// サーバーの並び（sortedAt 降順）。
+const shoyu = item("1", "醤油", "2026-12-20T03:00:00Z");
+const miso = item("2", "味噌", "2026-12-20T02:00:00Z");
+const sato = item("3", "砂糖", "2026-12-20T01:00:00Z");
+const serverList = [shoyu, miso, sato];
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+// Realtime のコールバックは effectiveGroupId が変わると作り直されるので、
+// いつも最後に渡されたものを使う。
+function triggerRealtime() {
+  const onChange = vi.mocked(useStockItemsRealtime).mock.calls.at(-1)?.[0];
+  if (!onChange) throw new Error("Realtime の購読が登録されていない");
+  onChange();
+}
+
+async function renderLoaded(list: StockItem[] = serverList) {
+  vi.mocked(fetchStockItems).mockResolvedValue(list);
+  const rendered = renderHook(() =>
+    useStockItems("test-token", "group-1", vi.fn(), true, null),
+  );
+  await waitFor(() => expect(rendered.result.current.items).toEqual(list));
+  expect(fetchStockItems).toHaveBeenCalledTimes(1);
+  return rendered;
+}
+
+afterEach(() => {
+  vi.resetAllMocks();
+});
+
+describe("変更の成功は全件を取り直さず、API の応答で一覧に反映する", () => {
+  it("handleCreate: 作成した商品が sortedAt 降順の位置に加わり、一覧は取り直さない", async () => {
+    const { result } = await renderLoaded();
+    const created = item("new", "みりん", "2026-12-20T04:00:00Z");
+    vi.mocked(createStockItem).mockResolvedValue(created);
+
+    await act(async () => {
+      await result.current.handleCreate("みりん", "調味料", false, null, null);
+    });
+
+    expect(result.current.items).toEqual([created, shoyu, miso, sato]);
+    expect(fetchStockItems).toHaveBeenCalledTimes(1);
+    expect(result.current.error).toBeNull();
+  });
+
+  it("handleCreate（画像あり）: 画像の更新の応答で置き換えた商品が加わり、一覧は取り直さない", async () => {
+    const { result } = await renderLoaded();
+    const created = item("new", "みりん", "2026-12-20T04:00:00Z");
+    const withImage = { ...created, imageUrl: "https://example.com/m.jpg" };
+    vi.mocked(createStockItem).mockResolvedValue(created);
+    vi.mocked(updateStockItem).mockResolvedValue(withImage);
+
+    await act(async () => {
+      await result.current.handleCreate(
+        "みりん",
+        "調味料",
+        false,
+        "https://example.com/m.jpg",
+        null,
+      );
+    });
+
+    expect(result.current.items).toEqual([withImage, shoyu, miso, sato]);
+    expect(fetchStockItems).toHaveBeenCalledTimes(1);
+  });
+
+  it("handleCreate（画像あり）: 画像の更新だけが失敗しても、作成した商品（画像なし）は加わり、失敗は呼び出し元に伝わる", async () => {
+    const { result } = await renderLoaded();
+    const created = item("new", "みりん", "2026-12-20T04:00:00Z");
+    vi.mocked(createStockItem).mockResolvedValue(created);
+    vi.mocked(updateStockItem).mockRejectedValue(
+      new Error("画像の更新に失敗しました"),
+    );
+
+    await act(async () => {
+      await expect(
+        result.current.handleCreate(
+          "みりん",
+          "調味料",
+          false,
+          "https://example.com/m.jpg",
+          null,
+        ),
+      ).rejects.toThrow("画像の更新に失敗しました");
+    });
+
+    expect(result.current.items).toEqual([created, shoyu, miso, sato]);
+    expect(fetchStockItems).toHaveBeenCalledTimes(1);
+  });
+
+  it("handleSave: 応答の商品で同じ位置のカードが置き換わり、一覧は取り直さない", async () => {
+    const { result } = await renderLoaded();
+    const renamed = { ...miso, name: "合わせ味噌", category: "発酵食品" };
+    vi.mocked(updateStockItem).mockResolvedValue(renamed);
+
+    act(() => {
+      result.current.handleOpenEdit(miso);
+    });
+    await act(async () => {
+      await result.current.handleSave("合わせ味噌", "発酵食品");
+    });
+
+    expect(result.current.items).toEqual([shoyu, renamed, sato]);
+    expect(fetchStockItems).toHaveBeenCalledTimes(1);
+    expect(result.current.error).toBeNull();
+  });
+
+  it("handleImageSelect: 応答の商品で置き換わり、画像の編集が閉じ、一覧は取り直さない", async () => {
+    const { result } = await renderLoaded();
+    const withImage = { ...sato, imageUrl: "https://example.com/s.jpg" };
+    vi.mocked(updateStockItem).mockResolvedValue(withImage);
+
+    act(() => {
+      result.current.handleOpenImageEdit(sato);
+    });
+    await act(async () => {
+      await result.current.handleImageSelect("https://example.com/s.jpg");
+    });
+
+    expect(result.current.items).toEqual([shoyu, miso, withImage]);
+    expect(result.current.imageEditingItem).toBeNull();
+    expect(fetchStockItems).toHaveBeenCalledTimes(1);
+    expect(result.current.error).toBeNull();
+  });
+
+  it("handleConfirmDelete: 削除した商品が取り除かれ、確認が閉じ、一覧は取り直さない", async () => {
+    const { result } = await renderLoaded();
+    vi.mocked(deleteStockItem).mockResolvedValue(undefined);
+
+    act(() => {
+      result.current.handleDelete(miso);
+    });
+    await act(async () => {
+      await result.current.handleConfirmDelete();
+    });
+
+    expect(result.current.items).toEqual([shoyu, sato]);
+    expect(result.current.confirmDeleteItem).toBeNull();
+    expect(fetchStockItems).toHaveBeenCalledTimes(1);
+    expect(result.current.error).toBeNull();
+  });
+
+  it("handleToggleWantToBuy（true にする）: 応答の sortedAt で先頭に移り、一覧は取り直さない", async () => {
+    const { result } = await renderLoaded();
+    const toggled = {
+      ...sato,
+      wantToBuy: true,
+      sortedAt: "2026-12-20T05:00:00.5Z",
+    };
+    vi.mocked(updateStockItem).mockResolvedValue(toggled);
+
+    await act(async () => {
+      await result.current.handleToggleWantToBuy(sato);
+    });
+
+    expect(updateStockItem).toHaveBeenCalledWith(
+      "3",
+      { wantToBuy: true },
+      "test-token",
+      "group-1",
+    );
+    expect(result.current.items).toEqual([toggled, shoyu, miso]);
+    expect(fetchStockItems).toHaveBeenCalledTimes(1);
+    expect(result.current.error).toBeNull();
+  });
+
+  it("handleToggleWantToBuy（false にする）: 位置は変わらず応答の商品に置き換わり、一覧は取り直さない", async () => {
+    const wanted = { ...miso, wantToBuy: true };
+    const { result } = await renderLoaded([shoyu, wanted, sato]);
+    const toggled = {
+      ...wanted,
+      wantToBuy: false,
+      updatedAt: "2026-12-20T06:00:00Z",
+    };
+    vi.mocked(updateStockItem).mockResolvedValue(toggled);
+
+    await act(async () => {
+      await result.current.handleToggleWantToBuy(wanted);
+    });
+
+    expect(result.current.items).toEqual([shoyu, toggled, sato]);
+    expect(fetchStockItems).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("買いたい切り替えの失敗は、対象の商品だけをもとに戻す", () => {
+  it("失敗までの間に Realtime の再取得で他の商品が変わっていても、その変更は残り、対象の wantToBuy だけが戻る", async () => {
+    const { result } = await renderLoaded();
+    const pendingToggle = deferred<StockItem>();
+    vi.mocked(updateStockItem).mockReturnValue(pendingToggle.promise);
+
+    let togglePromise: Promise<void> | undefined;
+    act(() => {
+      togglePromise = result.current.handleToggleWantToBuy(sato);
+    });
+    // 楽観的に切り替わる
+    expect(result.current.items.find((i) => i.id === "3")?.wantToBuy).toBe(
+      true,
+    );
+
+    // 別の端末で醤油の名前が変わり、Realtime の再取得がそれを反映する
+    const shoyuRenamed = { ...shoyu, name: "濃口醤油" };
+    vi.mocked(fetchStockItems).mockResolvedValue([shoyuRenamed, miso, sato]);
+    await act(async () => {
+      triggerRealtime();
+    });
+    await waitFor(() =>
+      expect(result.current.items.find((i) => i.id === "1")?.name).toBe(
+        "濃口醤油",
+      ),
+    );
+
+    await act(async () => {
+      pendingToggle.reject(new Error("更新に失敗しました"));
+      await togglePromise;
+    });
+
+    expect(result.current.items).toEqual([shoyuRenamed, miso, sato]);
+    expect(result.current.error).toBe("更新に失敗しました");
+  });
+
+  it("他に変更がなければ、押す前の一覧に戻りエラーが出る", async () => {
+    const { result } = await renderLoaded();
+    vi.mocked(updateStockItem).mockRejectedValue(
+      new Error("更新に失敗しました"),
+    );
+
+    await act(async () => {
+      await result.current.handleToggleWantToBuy(sato);
+    });
+
+    expect(result.current.items).toEqual(serverList);
+    expect(result.current.error).toBe("更新に失敗しました");
+  });
+});
+
+describe("手元の書き換えと取得の順序", () => {
+  it("書き換えより前に始めた Realtime の再取得の応答は捨て、続けて取り直した最新の一覧で、他の端末の変更も作成した商品も残る", async () => {
+    const { result } = await renderLoaded();
+    const staleRefetch = deferred<StockItem[]>();
+    vi.mocked(fetchStockItems).mockReturnValueOnce(staleRefetch.promise);
+
+    act(() => {
+      triggerRealtime();
+    });
+    expect(fetchStockItems).toHaveBeenCalledTimes(2);
+
+    // 書き換えで取得が捨てられる分、サーバーの最新を取り直す
+    const created = item("new", "みりん", "2026-12-20T04:00:00Z");
+    const otherDeviceChange = { ...shoyu, name: "濃口醤油" };
+    const latest = [created, otherDeviceChange, miso, sato];
+    vi.mocked(fetchStockItems).mockResolvedValue(latest);
+    vi.mocked(createStockItem).mockResolvedValue(created);
+    await act(async () => {
+      await result.current.handleCreate("みりん", "調味料", false, null, null);
+    });
+
+    // 作成前に始めた再取得の応答（作成した商品を含まない）が遅れて届く
+    await act(async () => {
+      staleRefetch.resolve([otherDeviceChange, miso, sato]);
+    });
+
+    await waitFor(() => expect(result.current.items).toEqual(latest));
+    expect(fetchStockItems).toHaveBeenCalledTimes(3);
+  });
+
+  it("取得が進行中でなければ、変更のあとに取り直さない", async () => {
+    const { result } = await renderLoaded();
+    const created = item("new", "みりん", "2026-12-20T04:00:00Z");
+    vi.mocked(createStockItem).mockResolvedValue(created);
+
+    await act(async () => {
+      await result.current.handleCreate("みりん", "調味料", false, null, null);
+    });
+
+    expect(result.current.items).toEqual([created, shoyu, miso, sato]);
+    expect(fetchStockItems).toHaveBeenCalledTimes(1);
+  });
+
+  it("書き換えのあとに始めた Realtime の再取得の応答は反映する", async () => {
+    const { result } = await renderLoaded();
+    const created = item("new", "みりん", "2026-12-20T04:00:00Z");
+    vi.mocked(createStockItem).mockResolvedValue(created);
+
+    await act(async () => {
+      await result.current.handleCreate("みりん", "調味料", false, null, null);
+    });
+
+    // サーバー側では別の端末の変更も入っている
+    const latest = [created, { ...shoyu, name: "濃口醤油" }, miso, sato];
+    vi.mocked(fetchStockItems).mockResolvedValue(latest);
+    await act(async () => {
+      triggerRealtime();
+    });
+
+    await waitFor(() => expect(result.current.items).toEqual(latest));
+    // 初回 + Realtime の再取得だけ。作成のあとの取り直しはしない
+    expect(fetchStockItems).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("変更の途中でグループが切り替わったら、手元の書き換えはしない", () => {
+  const group2List = [item("g2", "米", "2026-12-20T00:00:00Z")];
+
+  function renderWithGroup() {
+    vi.mocked(fetchStockItems).mockImplementation(async (_token, groupId) =>
+      groupId === "group-2" ? group2List : serverList,
+    );
+    return renderHook(
+      ({ groupId }: { groupId: string }) =>
+        useStockItems("test-token", groupId, vi.fn(), true, null),
+      { initialProps: { groupId: "group-1" } },
+    );
+  }
+
+  it("handleCreate: 切り替え後のグループの一覧に、前のグループで作成した商品は加わらない", async () => {
+    const { result, rerender } = renderWithGroup();
+    await waitFor(() => expect(result.current.items).toEqual(serverList));
+
+    const pendingCreate = deferred<StockItem>();
+    vi.mocked(createStockItem).mockReturnValue(pendingCreate.promise);
+    let createPromise: Promise<void> | undefined;
+    act(() => {
+      createPromise = result.current.handleCreate(
+        "みりん",
+        "調味料",
+        false,
+        null,
+        null,
+      );
+    });
+
+    rerender({ groupId: "group-2" });
+    await waitFor(() => expect(result.current.items).toEqual(group2List));
+
+    await act(async () => {
+      pendingCreate.resolve(item("new", "みりん", "2026-12-20T04:00:00Z"));
+      await createPromise;
+    });
+
+    expect(result.current.items).toEqual(group2List);
+  });
+
+  it("handleConfirmDelete: 切り替え後のグループの一覧は書き換えない", async () => {
+    const { result, rerender } = renderWithGroup();
+    await waitFor(() => expect(result.current.items).toEqual(serverList));
+
+    const pendingDelete = deferred<void>();
+    vi.mocked(deleteStockItem).mockReturnValue(pendingDelete.promise);
+    act(() => {
+      result.current.handleDelete(shoyu);
+    });
+    let deletePromise: Promise<void> | undefined;
+    act(() => {
+      deletePromise = result.current.handleConfirmDelete();
+    });
+
+    rerender({ groupId: "group-2" });
+    await waitFor(() => expect(result.current.items).toEqual(group2List));
+
+    await act(async () => {
+      pendingDelete.resolve();
+      await deletePromise;
+    });
+
+    expect(result.current.items).toEqual(group2List);
+  });
+});
+
+describe("古い一覧を表示中の変更は、全件を取り直して反映する", () => {
+  const FIVE_MINUTES = 5 * 60_000;
+
+  it("印が出ている間に削除すると、一覧が全件取り直された結果に置き換わり、印が消える", async () => {
+    // マウント時の最新の取得は届かないまま（印が出続ける）
+    vi.mocked(fetchStockItems).mockReturnValueOnce(new Promise(() => {}));
+    // 描画時刻は SSR で一度だけ決まる値。再描画のたびに変えると古さの判定がやり直される。
+    const renderedAt = Date.now() - FIVE_MINUTES;
+    const { result } = renderHook(() =>
+      useStockItems("test-token", "group-1", vi.fn(), true, serverList, {
+        renderedAt,
+      }),
+    );
+    await waitFor(() => expect(result.current.staleAgeMs).not.toBeNull());
+    expect(fetchStockItems).toHaveBeenCalledTimes(1);
+
+    const latest = [miso, item("4", "酢", "2026-12-20T00:30:00Z")];
+    vi.mocked(fetchStockItems).mockResolvedValue(latest);
+    vi.mocked(deleteStockItem).mockResolvedValue(undefined);
+
+    act(() => {
+      result.current.handleDelete(shoyu);
+    });
+    await act(async () => {
+      await result.current.handleConfirmDelete();
+    });
+
+    await waitFor(() => expect(result.current.items).toEqual(latest));
+    expect(result.current.staleAgeMs).toBeNull();
+    expect(fetchStockItems).toHaveBeenCalledTimes(2);
+  });
+
+  it("handleCreate（画像あり）: 取り直しが失敗しても、画像の更新は実行される", async () => {
+    vi.mocked(fetchStockItems).mockReturnValueOnce(new Promise(() => {}));
+    const renderedAt = Date.now() - FIVE_MINUTES;
+    const { result } = renderHook(() =>
+      useStockItems("test-token", "group-1", vi.fn(), true, serverList, {
+        renderedAt,
+      }),
+    );
+    await waitFor(() => expect(result.current.staleAgeMs).not.toBeNull());
+
+    const created = item("new", "みりん", "2026-12-20T04:00:00Z");
+    vi.mocked(createStockItem).mockResolvedValue(created);
+    vi.mocked(updateStockItem).mockResolvedValue({
+      ...created,
+      imageUrl: "https://example.com/m.jpg",
+    });
+    vi.mocked(fetchStockItems).mockRejectedValue(new Error("取得に失敗"));
+
+    await act(async () => {
+      await expect(
+        result.current.handleCreate(
+          "みりん",
+          "調味料",
+          false,
+          "https://example.com/m.jpg",
+          null,
+        ),
+      ).rejects.toThrow("取得に失敗");
+    });
+
+    expect(updateStockItem).toHaveBeenCalledWith(
+      "new",
+      { imageUrl: "https://example.com/m.jpg" },
+      "test-token",
+      "group-1",
+    );
+  });
+});
