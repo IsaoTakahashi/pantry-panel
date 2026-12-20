@@ -1,6 +1,5 @@
 import type { CookieOptions } from "@supabase/ssr";
 import {
-  AuthApiError,
   AuthInvalidJwtError,
   AuthRefreshDiscardedError,
   AuthRetryableFetchError,
