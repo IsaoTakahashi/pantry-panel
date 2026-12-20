@@ -27,5 +27,10 @@ export const instant = false;
 
 export default async function StockItemsPage() {
   const initialItems = await getInitialStockItems();
-  return <StockItemsClient initialItems={initialItems} />;
+  // 古さの判定は「在庫を取得し終えた時刻」と比べる。取得より前の時刻だと、
+  // 遅い SSR の新しい一覧まで古く見える。
+  const renderedAt = Date.now();
+  return (
+    <StockItemsClient initialItems={initialItems} renderedAt={renderedAt} />
+  );
 }
