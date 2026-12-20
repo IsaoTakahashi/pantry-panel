@@ -56,7 +56,8 @@ type AuthContextValue = {
   loading: boolean;
   // 所属グループの取得が通信エラーで失敗し、所属を確定できていない間 true。
   // 推測グループ（initialGroupId）がある限り、AuthGuard は /no-group へ移さない。
-  // このとき group は null のまま（isGroupConfirmed=false）なので、書き込みは許されない。
+  // このとき group は null のまま。書き込みは推測グループへ送られ、可否はバックエンドの
+  // 所属確認で決まる（#182 以降の挙動）。拒否（403）されたら refreshGroup で取り直す。
   groupsUnconfirmed: boolean;
   signInWithGoogle: (next?: string) => Promise<void>;
   signOut: () => Promise<void>;
@@ -125,7 +126,18 @@ export function AuthProvider({
   const loadedTokenRef = useRef<string | null>(null);
   const router = useRouter();
 
+  // loadGroups の呼び出しごとの連番。古い応答（古いトークンの失敗など）が、
+  // 新しい取得の結果を上書きしないよう捨てる。サインアウトでも進めて、実行中の
+  // 取得を無効にする。
+  const loadSeqRef = useRef(0);
+
   const applyGroups = useCallback((gs: GroupInfo[]) => {
+    // 推測グループ（cookie / 保存済み HTML のグループ）が所属に無いと分かったら、
+    // 脱退済みのグループの一覧を次回起動で一瞬出さないよう保存済みの一覧を消す。
+    const guess = initialGroupIdRef.current;
+    if (guess && !gs.some((g) => g.groupId === guess)) {
+      void clearStockItemsPageCache();
+    }
     setGroups(gs);
     // cookie を localStorage より優先する（D1: 読み取りの正はcookieに一本化する）。
     // cookie は SSRが読んだ値と同じ発生源であり、複数タブ・複数デバイスでの
@@ -155,6 +167,7 @@ export function AuthProvider({
       // onAuthStateChange がほぼ同時に発火しても二重 fetch しないため。
       if (!options?.force && loadedTokenRef.current === accessToken) return;
       loadedTokenRef.current = accessToken;
+      const seq = ++loadSeqRef.current;
       // 403/404 は authApi が [] を返す（本当の所属なし）。それ以外の例外（圏外・
       // 5xx）は「所属なし」ではなく「未確定」。推測グループがあれば group を null に
       // 倒す applyGroups を呼ばず、推測のまま表示を続ける。本当に所属が無ければ
@@ -165,7 +178,9 @@ export function AuthProvider({
       } catch {
         gs = null;
       }
-      if (gs === null && initialGroupIdRef.current !== undefined) {
+      if (seq !== loadSeqRef.current) return;
+      // 推測グループの判定は AuthGuard と同じ真偽値（空文字は推測なし）。
+      if (gs === null && initialGroupIdRef.current) {
         // 同じトークンでの再取得（online など）を許す。
         loadedTokenRef.current = null;
         setGroupsUnconfirmed(true);
@@ -222,6 +237,7 @@ export function AuthProvider({
           setSession(null);
           setUser(null);
           loadedTokenRef.current = null;
+          loadSeqRef.current++;
           setGroups([]);
           setGroup(null);
           setGroupsUnconfirmed(false);
@@ -236,14 +252,22 @@ export function AuthProvider({
   }, [loadGroups]);
 
   const accessTokenForGroups = session?.access_token;
-  // 圏外で所属を確定できなかったとき、通信が戻ったら取り直して確定させる。
+  // 圏外で所属を確定できなかったとき、通信が戻ったか画面が表示に戻ったら、
+  // 取り直して確定させる。
   useEffect(() => {
     if (!groupsUnconfirmed || !accessTokenForGroups) return;
-    const onOnline = () => {
+    const reload = () => {
       void loadGroups(accessTokenForGroups, { force: true });
     };
-    window.addEventListener("online", onOnline);
-    return () => window.removeEventListener("online", onOnline);
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") reload();
+    };
+    window.addEventListener("online", reload);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      window.removeEventListener("online", reload);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
   }, [groupsUnconfirmed, accessTokenForGroups, loadGroups]);
 
   // スライディング更新（sliding-refresh-skip-middleware design.md D5）。
@@ -342,6 +366,7 @@ export function AuthProvider({
     if (!client) return;
     await client.auth.signOut();
     loadedTokenRef.current = null;
+    loadSeqRef.current++;
     setSession(null);
     setUser(null);
     setGroups([]);
