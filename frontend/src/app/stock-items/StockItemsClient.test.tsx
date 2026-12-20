@@ -225,6 +225,49 @@ describe("StockItemsClient", () => {
     });
   });
 
+  it.each([
+    {
+      label: "409（重複名）",
+      error: new Error("HTTP 409"),
+      message: "その商品は登録済みです",
+    },
+    {
+      label: "その他のエラー",
+      error: new Error("HTTP 500"),
+      message: "HTTP 500",
+    },
+  ])(
+    "編集の保存が $label で失敗するとモーダル内にエラーが出て閉じず、一覧が残る（#377）",
+    async ({ error, message }) => {
+      const { fetchStockItems, updateStockItem } = await import("@/lib/api");
+      vi.mocked(fetchStockItems).mockResolvedValue(mockItems);
+      vi.mocked(updateStockItem).mockRejectedValue(error);
+
+      const user = userEvent.setup();
+      render(<StockItemsClient initialItems={null} renderedAt={Date.now()} />);
+
+      await waitFor(() => {
+        expect(screen.getByText("醤油")).toBeInTheDocument();
+      });
+
+      await user.click(screen.getByRole("button", { name: /醤油/ }));
+      await user.clear(screen.getByLabelText("名前"));
+      await user.type(screen.getByLabelText("名前"), "味噌");
+      await user.click(screen.getByRole("button", { name: "保存" }));
+
+      const dialog = await screen.findByRole("dialog");
+      await waitFor(() => {
+        expect(within(dialog).getByText(message)).toBeInTheDocument();
+      });
+      expect(screen.getByRole("dialog")).toBeInTheDocument();
+      expect(screen.getByLabelText("名前")).toHaveValue("味噌");
+      expect(screen.getAllByRole("article")).toHaveLength(mockItems.length);
+      expect(
+        screen.queryByText("商品を取得できませんでした"),
+      ).not.toBeInTheDocument();
+    },
+  );
+
   it("トグルボタンをクリックするとwantToBuyが反転し一覧が更新される", async () => {
     const { fetchStockItems, updateStockItem } = await import("@/lib/api");
     const toggledItems = [{ ...mockItems[0], wantToBuy: true }, mockItems[1]];

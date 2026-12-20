@@ -754,11 +754,11 @@ describe("useStockItems", () => {
   });
 
   describe("handleSave", () => {
-    it("handleSave が API エラーで error をセットする", async () => {
+    it("handleSave が API エラーを呼び出し元に投げ、ページの error はセットせず編集中の商品を保つ", async () => {
+      // 編集モーダルが catch してモーダル内にエラーを出すため、投げ直す（#377）
       vi.mocked(fetchStockItems).mockResolvedValue(mockItems);
-      vi.mocked(updateStockItem).mockRejectedValue(
-        new Error("保存に失敗しました"),
-      );
+      const saveError = new Error("HTTP 409");
+      vi.mocked(updateStockItem).mockRejectedValue(saveError);
 
       const { result } = renderHook(() => useStockItems(...defaultArgs));
       await waitFor(() => expect(result.current.loading).toBe(false));
@@ -768,10 +768,14 @@ describe("useStockItems", () => {
       });
 
       await act(async () => {
-        await result.current.handleSave("濃口醤油", "調味料");
+        await expect(
+          result.current.handleSave("濃口醤油", "調味料"),
+        ).rejects.toBe(saveError);
       });
 
-      expect(result.current.error).toBe("保存に失敗しました");
+      expect(result.current.error).toBeNull();
+      expect(result.current.items).toEqual(mockItems);
+      expect(result.current.editingItem).toEqual(mockItems[0]);
     });
   });
 

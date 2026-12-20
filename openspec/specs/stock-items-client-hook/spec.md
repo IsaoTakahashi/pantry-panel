@@ -61,7 +61,7 @@ TBD - created by syncing change frontend-best-practice. Update Purpose after arc
 - **THEN** 古い応答は `items`/`error` state に反映されない
 
 ### Requirement: 全 CRUD ハンドラがエラーを error state に反映する
-`handleSave`, `handleToggleWantToBuy`, `handleConfirmDelete`, `handleImageSelect`, `handleRenameGroup`, `handleCreateNewGroup` は、API 呼び出しが失敗したときに `error` state をセットする SHALL。成功時は `setError(null)` でエラーをクリアする MUST。`handleCreate` は失敗を `error` state にせず呼び出し元（作成モーダル）へ投げる MUST。
+`handleToggleWantToBuy`, `handleConfirmDelete`, `handleImageSelect`, `handleRenameGroup`, `handleCreateNewGroup` は、API 呼び出しが失敗したときに `error` state をセットする SHALL。成功時は `setError(null)` でエラーをクリアする MUST。`handleCreate` と `handleSave` は失敗を `error` state にせず呼び出し元（作成モーダル・編集モーダル）へ投げる MUST。`handleSave` は成功時に `setError(null)` でエラーをクリアする MUST。
 
 #### Scenario: handleCreate が API エラーで error をセットする
 - **WHEN** `handleCreate` が呼ばれ、`createStockItem` が例外を投げる
@@ -81,6 +81,12 @@ TBD - created by syncing change frontend-best-practice. Update Purpose after arc
 #### Scenario: handleConfirmDelete が API エラーで error をセットする
 - **WHEN** `handleConfirmDelete` が呼ばれ、`deleteStockItem` が例外を投げる
 - **THEN** `error` にエラーメッセージがセットされる
+
+#### Scenario: handleSave が API エラーを呼び出し元に投げる
+- **WHEN** `handleSave` が呼ばれ、`updateStockItem` が例外を投げる
+- **THEN** 例外が呼び出し元に投げられる
+- **AND** `error` state はセットされない
+- **AND** `items` は変化しない
 
 ### Requirement: 削除確認フローが confirmDeleteItem state で管理される
 `window.confirm` の代わりに `confirmDeleteItem: StockItem | null` state を使用する SHALL。`handleDelete(item)` は state をセットするだけで削除を実行せず、`handleConfirmDelete()` が実際の削除を行う MUST。
