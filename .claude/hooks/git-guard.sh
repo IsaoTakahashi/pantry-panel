@@ -5,17 +5,32 @@
 # Commit message format is enforced by lefthook's commit-msg hook.
 # Fail-open: anything we cannot parse or check is allowed (exit 0). No `set -e` on purpose.
 
-command="$(jq -r '.tool_input.command // empty' 2>/dev/null)"
+input="$(cat)"
+command="$(jq -r '.tool_input.command // empty' <<<"$input" 2>/dev/null)"
 [ -z "$command" ] && exit 0
+cwd="$(jq -r '.cwd // empty' <<<"$input" 2>/dev/null)"
+
+# Directory the commit runs in, so a commit in a git worktree is judged by the
+# worktree's branch, not the main checkout's: `git -C <dir> commit`, else the last
+# `cd <dir>`, else the hook's cwd, else the project dir. Relative paths resolve
+# against cwd.
+commit_dir() {
+  local base="${cwd:-${CLAUDE_PROJECT_DIR:-.}}" dir
+  dir="$(grep -oE 'git -C [^ ;&|]+ commit' <<<"$command" | tail -1 | awk '{print $3}')"
+  [ -z "$dir" ] && dir="$(grep -oE '(^|[;&|(])[[:space:]]*cd [^ ;&|)]+' <<<"$command" | tail -1 | sed -E 's/.*cd //')"
+  dir="${dir//\"/}"; dir="${dir//\'/}"
+  [ -z "$dir" ] && { echo "$base"; return; }
+  case "$dir" in /*) echo "$dir" ;; *) echo "$base/$dir" ;; esac
+}
 
 deny() { echo "$1" >&2; exit 2; }
 # Match a subcommand only where a command starts, not inside strings like grep patterns.
 runs() { grep -qE "(^|[;&|(]|&&|\|\|)[[:space:]]*$1" <<<"$command"; }
 
-if runs 'git commit'; then
+if runs 'git commit' || runs 'git -C [^ ;&|]+ commit'; then
   # A branch created earlier in the same command (git switch -c / checkout -b) is the commit target.
   branch="$(grep -oE 'git (switch|checkout) (-c|-b) [^ ;&|]+' <<<"$command" | tail -1 | awk '{print $4}')"
-  [ -z "$branch" ] && branch="$(git -C "${CLAUDE_PROJECT_DIR:-.}" symbolic-ref --short -q HEAD 2>/dev/null)"
+  [ -z "$branch" ] && branch="$(git -C "$(commit_dir)" symbolic-ref --short -q HEAD 2>/dev/null)"
   [ -z "$branch" ] && exit 0
   if ! [[ "$branch" =~ ^[0-9]+-[a-z0-9-]+$ ]]; then
     deny "Blocked: commits must be on a '{issue}-{slug}' branch (current: '$branch').
