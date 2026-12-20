@@ -75,3 +75,103 @@ describe("peekSupabaseClient", () => {
     expect(peekSupabaseClient()).toBeNull();
   });
 });
+
+describe("refreshAccessToken", () => {
+  beforeEach(() => {
+    vi.resetModules();
+    process.env.NEXT_PUBLIC_SUPABASE_URL = "https://example.supabase.co";
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = "anon-key";
+  });
+
+  async function loadWithRefresh(
+    result: unknown,
+    session: unknown = null,
+    sessionError: unknown = null,
+  ) {
+    const { createBrowserClient } = await import("@supabase/ssr");
+    vi.mocked(createBrowserClient).mockReturnValueOnce({
+      auth: {
+        refreshSession: vi.fn().mockResolvedValue(result),
+        getSession: vi
+          .fn()
+          .mockResolvedValue({ data: { session }, error: sessionError }),
+      },
+    } as never);
+    return import("./supabaseClient");
+  }
+
+  it("更新できたら新しいトークンを返す", async () => {
+    const { refreshAccessToken } = await loadWithRefresh({
+      data: { session: { access_token: "new-token" } },
+      error: null,
+    });
+    expect(await refreshAccessToken()).toEqual({
+      kind: "refreshed",
+      token: "new-token",
+    });
+  });
+
+  it("通信エラーなら圏外として返す", async () => {
+    const { AuthRetryableFetchError } = await import("@supabase/supabase-js");
+    const { refreshAccessToken } = await loadWithRefresh({
+      data: { session: null },
+      error: new AuthRetryableFetchError("Failed to fetch", 0),
+    });
+    expect(await refreshAccessToken()).toEqual({ kind: "offline" });
+  });
+
+  it("更新を拒否されたら拒否として返す", async () => {
+    const { AuthApiError } = await import("@supabase/supabase-js");
+    const { refreshAccessToken } = await loadWithRefresh({
+      data: { session: null },
+      error: new AuthApiError(
+        "Invalid Refresh Token",
+        400,
+        "refresh_token_not_found",
+      ),
+    });
+    expect(await refreshAccessToken()).toEqual({ kind: "denied" });
+  });
+
+  // 別タブなど別の actor が先にリフレッシュトークンを回転させたとき、
+  // 更新は破棄される。セッションは有効なので、サインアウトさせず読み直す。
+  it("更新が別の actor に破棄されたら、保存されたセッションを読み直して返す", async () => {
+    const { AuthRefreshDiscardedError } = await import("@supabase/supabase-js");
+    const { refreshAccessToken } = await loadWithRefresh(
+      { data: { session: null }, error: new AuthRefreshDiscardedError() },
+      { access_token: "rotated-token" },
+    );
+    expect(await refreshAccessToken()).toEqual({
+      kind: "refreshed",
+      token: "rotated-token",
+    });
+  });
+
+  it("更新が破棄され、読み直してもセッションが無ければ拒否として返す", async () => {
+    const { AuthRefreshDiscardedError } = await import("@supabase/supabase-js");
+    const { refreshAccessToken } = await loadWithRefresh({
+      data: { session: null },
+      error: new AuthRefreshDiscardedError(),
+    });
+    expect(await refreshAccessToken()).toEqual({ kind: "denied" });
+  });
+
+  it("更新が破棄され、読み直しが通信エラーなら圏外として返す（拒否にしない）", async () => {
+    const { AuthRefreshDiscardedError, AuthRetryableFetchError } = await import(
+      "@supabase/supabase-js"
+    );
+    const { refreshAccessToken } = await loadWithRefresh(
+      { data: { session: null }, error: new AuthRefreshDiscardedError() },
+      null,
+      new AuthRetryableFetchError("Failed to fetch", 0),
+    );
+    expect(await refreshAccessToken()).toEqual({ kind: "offline" });
+  });
+
+  it("クライアントが無効なら拒否として返す", async () => {
+    process.env.NEXT_PUBLIC_SUPABASE_URL = "";
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { refreshAccessToken } = await import("./supabaseClient");
+    expect(await refreshAccessToken()).toEqual({ kind: "denied" });
+  });
+});

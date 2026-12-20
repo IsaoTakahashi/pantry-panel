@@ -13,6 +13,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { type FilterCondition, filterStockItems } from "@/lib/filterStockItems";
 import type { StockItem } from "@/types/stockItem";
 import StockItemsSkeleton from "./StockItemsSkeleton";
+import { formatSnapshotAge } from "./snapshotAge";
 import { useRenderTiming } from "./useRenderTiming";
 import { useStockItems } from "./useStockItems";
 
@@ -42,8 +43,12 @@ const INITIAL_FILTER: FilterCondition = {
 
 export default function StockItemsClient({
   initialItems,
+  renderedAt,
 }: {
   initialItems: StockItem[] | null;
+  // 一覧を取得して描画した時刻（epoch ms）。保存済み HTML から出たときの古さの
+  // 判定と、Service Worker が保存してよい一覧の目印に使う。
+  renderedAt: number;
 }) {
   const {
     session,
@@ -63,6 +68,7 @@ export default function StockItemsClient({
 
   const {
     items,
+    staleAgeMs,
     loading,
     error,
     isModalOpen,
@@ -94,7 +100,16 @@ export default function StockItemsClient({
     refreshGroup,
     isGroupConfirmed,
     initialItems,
+    {
+      renderedAt,
+      onAccessDenied: (status) => {
+        // 403 は所属を取り直す合図。所属なしなら AuthGuard が /no-group へ移す。
+        if (status === 401) void signOut();
+        else void refreshGroup();
+      },
+    },
   );
+  const isStale = staleAgeMs !== null;
 
   const [filter, setFilter] = useState<FilterCondition>(INITIAL_FILTER);
   const [viewMode, setViewMode] = useState<"normal" | "simple">("normal");
@@ -121,7 +136,10 @@ export default function StockItemsClient({
 
   return (
     <AuthGuard>
-      <div className="min-h-screen bg-slate-50">
+      <div
+        className="min-h-screen bg-slate-50"
+        data-stock-snapshot-at={initialItems !== null ? renderedAt : undefined}
+      >
         <header className="bg-white border-b border-slate-100 py-2 px-4">
           <div className="max-w-6xl mx-auto flex items-center justify-between">
             <div className="flex items-center gap-2.5">
@@ -135,6 +153,18 @@ export default function StockItemsClient({
               </h1>
             </div>
             <div className="flex items-center gap-3 text-sm">
+              {isStale && (
+                <span
+                  role="status"
+                  className="flex items-center gap-1.5 rounded-full bg-teal-50 px-2.5 py-1 text-xs text-teal-700"
+                >
+                  <span
+                    aria-hidden
+                    className="size-3 rounded-full border-2 border-teal-600 border-t-transparent motion-safe:animate-spin"
+                  />
+                  {formatSnapshotAge(staleAgeMs)}の在庫・更新中
+                </span>
+              )}
               <GroupSwitcher
                 groups={groups}
                 activeGroup={group}
@@ -162,6 +192,13 @@ export default function StockItemsClient({
             </div>
           </div>
         </header>
+        {isStale && (
+          <div
+            role="progressbar"
+            aria-label="最新の在庫を取得中"
+            className="h-0.5 bg-[#00d1b2] motion-safe:animate-pulse"
+          />
+        )}
         <main className="max-w-6xl mx-auto px-4 py-4">
           {loading ? (
             <p className="text-center py-12 text-gray-600">Loading...</p>
@@ -256,7 +293,8 @@ export default function StockItemsClient({
               ) : (
                 <m.div
                   layout
-                  className={`grid grid-cols-1 sm:grid-cols-2 md:grid-cols-2 lg:grid-cols-3 ${viewMode === "simple" ? "gap-1.5" : "gap-3"}`}
+                  aria-busy={isStale}
+                  className={`grid grid-cols-1 sm:grid-cols-2 md:grid-cols-2 lg:grid-cols-3 ${viewMode === "simple" ? "gap-1.5" : "gap-3"} ${isStale ? "opacity-[.55]" : ""}`}
                 >
                   <AnimatePresence mode="popLayout">
                     {filteredItems.map((item) => (

@@ -5,8 +5,14 @@ import { useEffect } from "react";
 import { useAuth } from "@/contexts/AuthContext";
 
 export default function AuthGuard({ children }: { children: React.ReactNode }) {
-  const { session, group, initialGroupId, initialAuthenticated, loading } =
-    useAuth();
+  const {
+    session,
+    group,
+    initialGroupId,
+    initialAuthenticated,
+    loading,
+    groupsUnconfirmed,
+  } = useAuth();
   const router = useRouter();
   const authEnabled = Boolean(
     process.env.NEXT_PUBLIC_SUPABASE_URL &&
@@ -15,10 +21,21 @@ export default function AuthGuard({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (!authEnabled || loading) return;
+    // 所属の取得が圏外で失敗して未確定の間は、推測グループのまま留まる
+    // （所属なしと見なして /no-group へ動かさない）。
+    if (groupsUnconfirmed && initialGroupId) return;
     if (session && !group) {
       router.push("/no-group");
     }
-  }, [authEnabled, loading, session, group, router]);
+  }, [
+    authEnabled,
+    loading,
+    session,
+    group,
+    groupsUnconfirmed,
+    initialGroupId,
+    router,
+  ]);
 
   if (!authEnabled) return <>{children}</>;
   // initialAuthenticated が実 session の代わりを務めるのは、クライアントがまだ

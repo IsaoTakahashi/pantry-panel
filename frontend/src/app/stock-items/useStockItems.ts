@@ -3,11 +3,15 @@ import {
   createStockItem,
   deleteStockItem,
   fetchStockItems,
+  HttpError,
   updateStockItem,
 } from "@/lib/api";
 import { createGroup, updateGroupName } from "@/lib/authApi";
+import { clearStockItemsPageCache } from "@/lib/stockItemsPageCache";
+import { refreshAccessToken } from "@/lib/supabaseClient";
 import { useStockItemsRealtime } from "@/lib/useStockItemsRealtime";
 import type { StockItem } from "@/types/stockItem";
+import { isSnapshotStale } from "./snapshotAge";
 
 type Prefill = {
   name: string;
@@ -15,8 +19,20 @@ type Prefill = {
   sourceUrl: string | null;
 };
 
+type UseStockItemsOptions = {
+  // 描画時刻（SSR）。渡すと、保存済み HTML など古い一覧の表示を判定する。
+  renderedAt?: number;
+  // 古い一覧を表示中の取得が拒否されたとき、保存済みの一覧を消した後で呼ばれる。
+  // 401 はトークン更新後の取得も 401 だったとき（または更新できなかったとき）。
+  // 403 での画面移動は AuthGuard が所属の確定結果から行うので、呼び出し側は
+  // 移動しなくてよい。
+  onAccessDenied?: (status: 401 | 403) => void;
+};
+
 type UseStockItemsReturn = {
   items: StockItem[];
+  // 古い一覧を表示していて最新が未着の間だけ、描画からの経過ミリ秒。それ以外は null。
+  staleAgeMs: number | null;
   loading: boolean;
   error: string | null;
   isModalOpen: boolean;
@@ -54,28 +70,29 @@ type UseStockItemsReturn = {
   setUrlModalOpen: (open: boolean) => void;
 };
 
+function isAccessDenied(
+  err: unknown,
+): err is HttpError & { status: 401 | 403 } {
+  return err instanceof HttpError && (err.status === 401 || err.status === 403);
+}
+
 export function useStockItems(
   accessToken: string | undefined,
   // 書き込み系ハンドラ（handleCreate / handleSave / handleToggleWantToBuy /
   // handleConfirmDelete / handleImageSelect / handleRenameGroup）は全て
-  // effectiveGroupId（groupsのconfirmed値、または未確定のフォールバック値
-  // ——AuthContext の initialGroupId。SSRのcookieまたはlocalStorage由来）を
-  // 使う。これが安全なのは現状
-  // frontend/src/app/stock-items/StockItemsClient.tsx（110行目付近）が
-  // group 未確定の間スケルトンを表示し操作可能な UI を一切レンダーしないため
-  // （ただし initialItems が非nullの場合はスケルトンをスキップする——Issue
-  // #182。この場合も items 一覧は表示されるが、書き込み系UIそのものは
-  // AuthGuard の children ゲート後に描画される点は変わらず、group が未確定な
-  // 間は StockItemsClient 側の isGroupConfirmed ガードが書き込みハンドラの
-  // 到達を引き続き防ぐ）、未確定 id で書き込みハンドラが呼ばれること自体が
-  // 起こり得ないから。StockItemsClient がそのゲートを外す/変更する場合は、
-  // この前提が崩れないかここを再確認すること。
+  // effectiveGroupId（確定した所属グループ、または未確定の間の推測値
+  // ——AuthContext の initialGroupId。SSRのcookieまたはlocalStorage由来）へ
+  // 書き込みを送る。所属が未確定でも操作は止めない。書き込みの可否はバック
+  // エンドの所属確認で決まり（#182 以降の挙動）、拒否（403）されたら
+  // refreshGroup で所属を取り直す。
   effectiveGroupId: string | undefined,
   refreshGroup: () => Promise<void>,
   isGroupConfirmed: boolean,
   initialItems: StockItem[] | null,
+  { renderedAt, onAccessDenied }: UseStockItemsOptions = {},
 ): UseStockItemsReturn {
   const [items, setItems] = useState<StockItem[]>(initialItems ?? []);
+  const [staleAgeMs, setStaleAgeMs] = useState<number | null>(null);
   const [loading, setLoading] = useState(initialItems === null);
   const [error, setError] = useState<string | null>(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -124,6 +141,88 @@ export function useStockItems(
   // ガード。effectiveGroupId が変わったら（switchGroup 等）通常通り fetch する。
   const consumedInitialItemsRef = useRef(false);
 
+  // 古さは render 中に現在時刻を読むと hydration が合わなくなるため、mount 後に
+  // 判定する。取得 effect も同じ判定結果を読む（宣言順に実行される）。古い一覧を
+  // 表示している間（最新を反映するまで）true。取得の種類ではなくこの状態で、
+  // Loading にするか・失敗をページのエラーにするかを決める。
+  const staleActiveRef = useRef(false);
+  // 古い一覧が属するグループ。SSR が渡した一覧はマウント時点のグループのもの。
+  const [snapshotGroupId] = useState(effectiveGroupId);
+  useEffect(() => {
+    const now = Date.now();
+    const stale =
+      initialItems !== null &&
+      renderedAt !== undefined &&
+      isSnapshotStale(renderedAt, now);
+    staleActiveRef.current = stale;
+    setStaleAgeMs(stale && renderedAt !== undefined ? now - renderedAt : null);
+  }, [initialItems, renderedAt]);
+
+  // 取得（メイン・Realtime の再取得・古い表示時の取得）は 1 本の連番で順序を
+  // 守る。応答時に、すでに反映した番号より古ければ捨てる（Issue #338, design D6）。
+  // 「最新に始めた取得」ではなく「最後に反映した番号」と比べるので、新しい取得が
+  // 未着のうちに古い取得が成功すれば反映される。
+  const latestFetchRef = useRef(0);
+  const lastAppliedRef = useRef(0);
+
+  // 取得中にグループが切り替わると、前のグループの結果が後から届く。取得時の
+  // groupId が今のグループと違う結果は、成功も失敗も捨てる。
+  const effectiveGroupIdRef = useRef(effectiveGroupId);
+  effectiveGroupIdRef.current = effectiveGroupId;
+
+  const applyFetched = useCallback(
+    (fetchId: number, groupId: string | undefined, data: StockItem[]) => {
+      if (groupId !== effectiveGroupIdRef.current) return;
+      if (fetchId < lastAppliedRef.current) return;
+      lastAppliedRef.current = fetchId;
+      staleActiveRef.current = false;
+      setItems(data);
+      setStaleAgeMs(null);
+    },
+    [],
+  );
+
+  const onAccessDeniedRef = useRef(onAccessDenied);
+  onAccessDeniedRef.current = onAccessDenied;
+
+  // 古い一覧を表示中の取得が失敗したときの扱い。認証・所属の拒否でなければ
+  // （圏外など）一覧と印を残し、ページ全体のエラーにしない。401 はトークンを
+  // 1 回更新して取り直し、通れば反映する。更新が圏外で失敗したときも残す。
+  // 更新を拒否された・更新後も 401・403 なら保存済みの一覧を消す。
+  const handleStaleRejection = useCallback(
+    async (err: unknown, groupId: string): Promise<void> => {
+      let rejection = err;
+      if (isAccessDenied(rejection) && rejection.status === 401) {
+        const refreshed = await refreshAccessToken();
+        if (refreshed.kind === "offline") return;
+        if (refreshed.kind === "refreshed") {
+          const fetchId = ++latestFetchRef.current;
+          try {
+            applyFetched(
+              fetchId,
+              groupId,
+              await fetchStockItems(refreshed.token, groupId),
+            );
+            return;
+          } catch (retryErr) {
+            rejection = retryErr;
+          }
+        }
+      }
+      if (groupId !== effectiveGroupIdRef.current) return;
+      if (!isAccessDenied(rejection)) return;
+      // 拒否が確定したら古い表示の取り直しを止め、同じ消去・通知を繰り返さない。
+      // 一覧も空にする。後続の所属の取り直しが失敗しても、拒否されたグループの
+      // 一覧が印なしで「最新」に見えて残らないようにする（401 も同じ扱い）。
+      staleActiveRef.current = false;
+      setItems([]);
+      setStaleAgeMs(null);
+      await clearStockItemsPageCache();
+      onAccessDeniedRef.current?.(rejection.status);
+    },
+    [applyFetched],
+  );
+
   // アクセストークンは ref で持ち、取得 effect の依存から外す。スライディング
   // 更新（TOKEN_REFRESHED）でトークンの値だけが変わったときに、一覧を
   // "Loading..." に戻して全件を取り直さないため（取得の可否は「トークンが
@@ -155,14 +254,23 @@ export function useStockItems(
     // SSR が渡した initialItems は「今の effectiveGroupId に対する最新値」。
     // 初回だけそれを信頼して fetch をスキップする（一度消費したら以後は
     // 通常通り fetch する——effectiveGroupId が変わった場合も含む）。
+    // 古い一覧なら信頼せず、マウント直後に最新を取得する。
     if (
       !consumedInitialItemsRef.current &&
       initialItems !== null &&
       effectiveGroupId
     ) {
       consumedInitialItemsRef.current = true;
-      return;
+      if (!staleActiveRef.current) return;
     }
+    // 古い一覧は元のグループのもの。別のグループに変わったら捨てて通常の取得にする。
+    // トークンだけが変わったときは古い表示を続ける。
+    if (staleActiveRef.current && effectiveGroupId !== snapshotGroupId) {
+      staleActiveRef.current = false;
+      setStaleAgeMs(null);
+      setItems([]);
+    }
+    const isStaleFetch = staleActiveRef.current;
 
     // effectiveGroupId が実際に変わっていたら、古い id に対する失敗記録は無効。
     // 新しい id の結果でこの後上書きされる。
@@ -174,19 +282,27 @@ export function useStockItems(
     // 逆順で返ってきても新しい fetch の結果が古い fetch の結果に上書きされないよう
     // ガードする。
     let cancelled = false;
+    const fetchId = ++latestFetchRef.current;
 
-    setLoading(true);
+    // 古い一覧を表示している間は一覧を残し、Loading に切り替えない。
+    if (!isStaleFetch) setLoading(true);
     setError(null);
     fetchStockItems(token, effectiveGroupId)
       .then((data) => {
         if (cancelled) return;
-        setItems(data);
         if (speculativeFailureRef.current === effectiveGroupId) {
           speculativeFailureRef.current = undefined;
         }
+        applyFetched(fetchId, effectiveGroupId, data);
       })
-      .catch((err) => {
+      .catch(async (err) => {
         if (cancelled) return;
+        if (isStaleFetch) {
+          await handleStaleRejection(err, effectiveGroupId);
+          return;
+        }
+        // 新しい取得がすでに反映済みなら、この古い取得の失敗は見せない。
+        if (fetchId < lastAppliedRef.current) return;
         // cancelled が false ということは、この fetch を開始してから
         // effectiveGroupId が変わっていない（変われば cleanup で cancelled = true
         // になる）＝ここでの isGroupConfirmedRef.current は「今まさに失敗した、
@@ -206,6 +322,11 @@ export function useStockItems(
           // ため、後で同じ id が確定した際に一度だけ再試行できるよう記録しておく
           // （下の retry effect 参照）。
           speculativeFailureRef.current = effectiveGroupId;
+          // 403 は、推測グループがもう所属でない合図でもある。所属を取り直せば、
+          // 所属なしなら /no-group へ移り、確定すれば上の再試行が走る。
+          if (isAccessDenied(err) && err.status === 403) {
+            onAccessDeniedRef.current?.(403);
+          }
         }
       })
       .finally(() => {
@@ -216,7 +337,57 @@ export function useStockItems(
     return () => {
       cancelled = true;
     };
-  }, [hasAccessToken, effectiveGroupId, retryTick]);
+  }, [
+    hasAccessToken,
+    effectiveGroupId,
+    retryTick,
+    applyFetched,
+    handleStaleRejection,
+    snapshotGroupId,
+  ]);
+
+  // 古い一覧の取得が圏外で失敗したまま通信が戻ったとき、印が残り続けないよう、
+  // 古い一覧を表示している間だけ online / 画面復帰で最新を取り直す。トークンの
+  // 変化では取り直さない（#362）。進行中の取り直しには重ねない。
+  const isStaleShown = staleAgeMs !== null;
+  const staleRefetchInFlightRef = useRef(false);
+  useEffect(() => {
+    if (!isStaleShown) return;
+    let disposed = false;
+    const refetch = () => {
+      const groupId = effectiveGroupIdRef.current;
+      if (
+        !staleActiveRef.current ||
+        staleRefetchInFlightRef.current ||
+        !groupId ||
+        !accessTokenRef.current
+      ) {
+        return;
+      }
+      staleRefetchInFlightRef.current = true;
+      const fetchId = ++latestFetchRef.current;
+      fetchStockItems(accessTokenRef.current, groupId)
+        .then((data) => {
+          if (!disposed) applyFetched(fetchId, groupId, data);
+        })
+        .catch((err) => {
+          if (!disposed) return handleStaleRejection(err, groupId);
+        })
+        .finally(() => {
+          staleRefetchInFlightRef.current = false;
+        });
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") refetch();
+    };
+    window.addEventListener("online", refetch);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      disposed = true;
+      window.removeEventListener("online", refetch);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
+  }, [isStaleShown, applyFetched, handleStaleRejection]);
 
   // レビュー指摘の修正: 推測フェーズで失敗した effectiveGroupId が、そのまま同じ id
   // で確定した場合に限り、一度だけ再フェッチを起こす。main fetch effect は
@@ -237,10 +408,11 @@ export function useStockItems(
   }, [isGroupConfirmed, effectiveGroupId]);
 
   const handleRealtimeChange = useCallback(() => {
+    const fetchId = ++latestFetchRef.current;
     fetchStockItems(accessTokenRef.current, effectiveGroupId)
-      .then((data) => setItems(data))
+      .then((data) => applyFetched(fetchId, effectiveGroupId, data))
       .catch(() => {});
-  }, [effectiveGroupId]);
+  }, [effectiveGroupId, applyFetched]);
 
   useStockItemsRealtime(handleRealtimeChange);
 
@@ -408,9 +580,15 @@ export function useStockItems(
     setIsModalOpen(true);
   };
 
+  // 所属の確定などでグループが変わった直後の描画では、古い一覧を effect が
+  // 捨てる前に描いてしまわないよう、描画時点で旧グループの一覧と印を隠す。
+  const snapshotDiscarded =
+    isStaleShown && effectiveGroupId !== snapshotGroupId;
+
   return {
-    items,
-    loading,
+    items: snapshotDiscarded ? [] : items,
+    staleAgeMs: snapshotDiscarded ? null : staleAgeMs,
+    loading: loading || snapshotDiscarded,
     error,
     isModalOpen,
     urlModalOpen,

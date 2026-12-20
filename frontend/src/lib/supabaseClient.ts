@@ -1,4 +1,8 @@
-import type { SupabaseClient } from "@supabase/supabase-js";
+import {
+  isAuthRefreshDiscardedError,
+  isAuthRetryableFetchError,
+  type SupabaseClient,
+} from "@supabase/supabase-js";
 
 function loadClient(): Promise<SupabaseClient | null> {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -41,4 +45,30 @@ export function getSupabaseClient(): Promise<SupabaseClient | null> {
 // useStockItemsRealtime.ts の呼び出し箇所コメント、Issue #247 参照）。
 export function peekSupabaseClient(): SupabaseClient | null | undefined {
   return _resolvedClient;
+}
+
+export type RefreshResult =
+  | { kind: "refreshed"; token: string }
+  // 通信エラーで更新できなかった。セッションが無効とは限らない。
+  | { kind: "offline" }
+  // 更新を拒否された、またはクライアントが無効。
+  | { kind: "denied" };
+
+export async function refreshAccessToken(): Promise<RefreshResult> {
+  const client = await getSupabaseClient();
+  if (!client) return { kind: "denied" };
+  const { data, error } = await client.auth.refreshSession();
+  if (isAuthRetryableFetchError(error)) return { kind: "offline" };
+  // 別タブなどが先にリフレッシュトークンを回転させると、この更新は破棄される。
+  // セッション自体は有効なので、保存されたセッションを読み直す。
+  if (isAuthRefreshDiscardedError(error)) {
+    const { data: stored, error: readError } = await client.auth.getSession();
+    if (isAuthRetryableFetchError(readError)) return { kind: "offline" };
+    const storedToken = stored.session?.access_token;
+    return storedToken
+      ? { kind: "refreshed", token: storedToken }
+      : { kind: "denied" };
+  }
+  const token = data.session?.access_token;
+  return error || !token ? { kind: "denied" } : { kind: "refreshed", token };
 }

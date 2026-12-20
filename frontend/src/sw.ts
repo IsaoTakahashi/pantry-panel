@@ -10,7 +10,12 @@ import {
   NetworkFirst,
   NetworkOnly,
   Serwist,
+  StaleWhileRevalidate,
 } from "serwist";
+import {
+  STOCK_ITEMS_PAGE_CACHE,
+  stockItemsPageCachePlugin,
+} from "./lib/stockItemsPageCache";
 
 declare global {
   interface WorkerGlobalScope extends SerwistGlobalConfig {
@@ -56,6 +61,18 @@ const runtimeCaching: RuntimeCaching[] = [
           maxAgeSeconds: 30 * 24 * 60 * 60,
         }),
       ],
+    }),
+    method: "GET",
+  },
+  // Serve the saved /stock-items HTML immediately and refresh it in the
+  // background (Issue #360). The page marks itself stale after hydration, so
+  // the SW never rewrites HTML. Must stay before the catch-all document rule.
+  {
+    matcher: ({ request, url }) =>
+      request.destination === "document" && url.pathname === "/stock-items",
+    handler: new StaleWhileRevalidate({
+      cacheName: STOCK_ITEMS_PAGE_CACHE,
+      plugins: [stockItemsPageCachePlugin],
     }),
     method: "GET",
   },

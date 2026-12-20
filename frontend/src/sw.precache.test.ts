@@ -39,7 +39,9 @@ describe("Service Worker pre-cache manifest", () => {
     // The shell HTML is intentionally NOT pre-cached. document navigations
     // are served via NetworkFirst (see sw.ts), so a frozen /stock-items entry
     // referencing stale chunk hashes can no longer persist across deploys.
-    expect(swContent).not.toMatch(/['"]\/stock-items['"]/);
+    // Issue #360: sw.ts itself now names "/stock-items" in its runtime
+    // matcher, so check precache manifest entries ({url: "..."}) only.
+    expect(swContent).not.toMatch(/["']?url["']?\s*:\s*["']\/stock-items["']/);
   });
 
   it("contains at least one /_next/static/chunks/ entry", () => {

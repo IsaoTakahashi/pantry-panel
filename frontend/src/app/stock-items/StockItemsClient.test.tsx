@@ -8,6 +8,9 @@ import { useStockItemsRealtime } from "@/lib/useStockItemsRealtime";
 
 vi.mock("@/lib/api");
 vi.mock("@/lib/useStockItemsRealtime");
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
+}));
 vi.mock("framer-motion", () => {
   const div = ({
     children,
@@ -98,7 +101,7 @@ describe("StockItemsClient", () => {
     const { fetchStockItems } = await import("@/lib/api");
     vi.mocked(fetchStockItems).mockReturnValue(new Promise(() => {})); // 解決しないPromiseを返す
 
-    render(<StockItemsClient initialItems={null} />);
+    render(<StockItemsClient initialItems={null} renderedAt={Date.now()} />);
     expect(screen.getByText("Loading...")).toBeInTheDocument();
   });
 
@@ -106,7 +109,7 @@ describe("StockItemsClient", () => {
     const { fetchStockItems } = await import("@/lib/api");
     vi.mocked(fetchStockItems).mockResolvedValue(mockItems);
 
-    render(<StockItemsClient initialItems={null} />);
+    render(<StockItemsClient initialItems={null} renderedAt={Date.now()} />);
     await waitFor(() => {
       expect(screen.getByText("醤油")).toBeInTheDocument();
       expect(screen.getByText("味噌")).toBeInTheDocument();
@@ -117,7 +120,7 @@ describe("StockItemsClient", () => {
     const { fetchStockItems } = await import("@/lib/api");
     vi.mocked(fetchStockItems).mockResolvedValue([]);
 
-    render(<StockItemsClient initialItems={null} />);
+    render(<StockItemsClient initialItems={null} renderedAt={Date.now()} />);
     await waitFor(() => {
       expect(screen.getByText("商品がありません")).toBeInTheDocument();
     });
@@ -127,7 +130,7 @@ describe("StockItemsClient", () => {
     const { fetchStockItems } = await import("@/lib/api");
     vi.mocked(fetchStockItems).mockRejectedValue(new Error("HTTP 500"));
 
-    render(<StockItemsClient initialItems={null} />);
+    render(<StockItemsClient initialItems={null} renderedAt={Date.now()} />);
     await waitFor(() => {
       expect(
         screen.getByText("商品を取得できませんでした"),
@@ -143,7 +146,7 @@ describe("StockItemsClient", () => {
     vi.mocked(deleteStockItem).mockResolvedValue(undefined);
 
     const user = userEvent.setup();
-    render(<StockItemsClient initialItems={null} />);
+    render(<StockItemsClient initialItems={null} renderedAt={Date.now()} />);
 
     await waitFor(() => {
       expect(screen.getByText("醤油")).toBeInTheDocument();
@@ -173,7 +176,7 @@ describe("StockItemsClient", () => {
     vi.mocked(deleteStockItem).mockResolvedValue(undefined);
 
     const user = userEvent.setup();
-    render(<StockItemsClient initialItems={null} />);
+    render(<StockItemsClient initialItems={null} renderedAt={Date.now()} />);
 
     await waitFor(() => {
       expect(screen.getByText("醤油")).toBeInTheDocument();
@@ -200,7 +203,7 @@ describe("StockItemsClient", () => {
     vi.mocked(updateStockItem).mockResolvedValue(updatedItems[1]);
 
     const user = userEvent.setup();
-    render(<StockItemsClient initialItems={null} />);
+    render(<StockItemsClient initialItems={null} renderedAt={Date.now()} />);
 
     await waitFor(() => {
       expect(screen.getByText("醤油")).toBeInTheDocument();
@@ -235,7 +238,7 @@ describe("StockItemsClient", () => {
     vi.mocked(updateStockItem).mockResolvedValue(toggledItems[0]);
 
     const user = userEvent.setup();
-    render(<StockItemsClient initialItems={null} />);
+    render(<StockItemsClient initialItems={null} renderedAt={Date.now()} />);
 
     await waitFor(() => {
       expect(screen.getByText("醤油")).toBeInTheDocument();
@@ -268,7 +271,7 @@ describe("StockItemsClient", () => {
     vi.mocked(fetchStockItems).mockResolvedValue(mockItems);
 
     const user = userEvent.setup();
-    render(<StockItemsClient initialItems={null} />);
+    render(<StockItemsClient initialItems={null} renderedAt={Date.now()} />);
 
     // 初期: 両方表示
     await waitFor(() => {
@@ -292,7 +295,7 @@ describe("StockItemsClient", () => {
     vi.mocked(fetchStockItems).mockResolvedValue(mockItems);
 
     const user = userEvent.setup();
-    render(<StockItemsClient initialItems={null} />);
+    render(<StockItemsClient initialItems={null} renderedAt={Date.now()} />);
 
     await waitFor(() => {
       expect(screen.getByText("醤油")).toBeInTheDocument();
@@ -310,7 +313,7 @@ describe("StockItemsClient", () => {
     vi.mocked(fetchStockItems).mockResolvedValue(mockItems);
 
     const user = userEvent.setup();
-    render(<StockItemsClient initialItems={null} />);
+    render(<StockItemsClient initialItems={null} renderedAt={Date.now()} />);
 
     await waitFor(() => {
       expect(screen.getByText("醤油")).toBeInTheDocument();
@@ -327,7 +330,7 @@ describe("StockItemsClient", () => {
     const { fetchStockItems } = await import("@/lib/api");
     vi.mocked(fetchStockItems).mockResolvedValue(mockItems);
 
-    render(<StockItemsClient initialItems={null} />);
+    render(<StockItemsClient initialItems={null} renderedAt={Date.now()} />);
     await waitFor(() => {
       expect(screen.getByText("醤油")).toBeInTheDocument();
     });
@@ -347,7 +350,7 @@ describe("StockItemsClient", () => {
     vi.mocked(fetchStockItems).mockResolvedValue(mockItems);
 
     const user = userEvent.setup();
-    render(<StockItemsClient initialItems={null} />);
+    render(<StockItemsClient initialItems={null} renderedAt={Date.now()} />);
 
     await waitFor(() => {
       expect(screen.getByText("醤油")).toBeInTheDocument();
@@ -374,7 +377,7 @@ describe("StockItemsClient", () => {
     vi.mocked(updateStockItem).mockResolvedValue(toggledItems[0]);
 
     const user = userEvent.setup();
-    render(<StockItemsClient initialItems={null} />);
+    render(<StockItemsClient initialItems={null} renderedAt={Date.now()} />);
 
     await waitFor(() => {
       expect(screen.getByText("醤油")).toBeInTheDocument();
@@ -402,7 +405,7 @@ describe("StockItemsClient", () => {
     vi.mocked(fetchStockItems).mockResolvedValue(mockItems);
 
     const user = userEvent.setup();
-    render(<StockItemsClient initialItems={null} />);
+    render(<StockItemsClient initialItems={null} renderedAt={Date.now()} />);
 
     await waitFor(() => {
       expect(screen.getByText("醤油")).toBeInTheDocument();
@@ -425,7 +428,7 @@ describe("StockItemsClient", () => {
       captureOnChange = cb;
     });
 
-    render(<StockItemsClient initialItems={null} />);
+    render(<StockItemsClient initialItems={null} renderedAt={Date.now()} />);
     await screen.findByText("醤油");
 
     const callsBefore = vi.mocked(fetchStockItems).mock.calls.length;
@@ -441,7 +444,7 @@ describe("StockItemsClient", () => {
     vi.mocked(fetchStockItems).mockResolvedValue(mockItems);
 
     const user = userEvent.setup();
-    render(<StockItemsClient initialItems={null} />);
+    render(<StockItemsClient initialItems={null} renderedAt={Date.now()} />);
 
     await waitFor(() => {
       expect(screen.getByText("醤油")).toBeInTheDocument();
@@ -459,7 +462,7 @@ describe("StockItemsClient", () => {
     vi.mocked(fetchStockItems).mockResolvedValue(mockItems);
 
     const user = userEvent.setup();
-    render(<StockItemsClient initialItems={null} />);
+    render(<StockItemsClient initialItems={null} renderedAt={Date.now()} />);
 
     await waitFor(() => {
       expect(screen.getByText("醤油")).toBeInTheDocument();
@@ -482,7 +485,7 @@ describe("StockItemsClient", () => {
     vi.mocked(fetchStockItems).mockResolvedValue(mockItems);
 
     const user = userEvent.setup();
-    render(<StockItemsClient initialItems={null} />);
+    render(<StockItemsClient initialItems={null} renderedAt={Date.now()} />);
 
     await waitFor(() => {
       expect(screen.getByText("醤油")).toBeInTheDocument();
@@ -520,7 +523,7 @@ describe("StockItemsClient", () => {
     vi.mocked(createStockItem).mockResolvedValue(newItem);
 
     const user = userEvent.setup();
-    render(<StockItemsClient initialItems={null} />);
+    render(<StockItemsClient initialItems={null} renderedAt={Date.now()} />);
 
     await waitFor(() => {
       expect(screen.getByText("醤油")).toBeInTheDocument();
@@ -552,7 +555,7 @@ describe("StockItemsClient", () => {
     vi.mocked(createStockItem).mockRejectedValue(new Error("HTTP 409"));
 
     const user = userEvent.setup();
-    render(<StockItemsClient initialItems={null} />);
+    render(<StockItemsClient initialItems={null} renderedAt={Date.now()} />);
 
     await waitFor(() => {
       expect(screen.getByText("醤油")).toBeInTheDocument();
@@ -596,7 +599,7 @@ describe("StockItemsClient", () => {
     );
 
     const user = userEvent.setup();
-    render(<StockItemsClient initialItems={null} />);
+    render(<StockItemsClient initialItems={null} renderedAt={Date.now()} />);
 
     await waitFor(() => {
       expect(screen.getByText("醤油")).toBeInTheDocument();
@@ -638,7 +641,7 @@ describe("StockItemsClient", () => {
     vi.mocked(updateStockItem).mockResolvedValue(updatedItems[0]);
 
     const user = userEvent.setup();
-    render(<StockItemsClient initialItems={null} />);
+    render(<StockItemsClient initialItems={null} renderedAt={Date.now()} />);
 
     await waitFor(() => {
       expect(screen.getByText("醤油")).toBeInTheDocument();
@@ -669,7 +672,7 @@ describe("StockItemsClient", () => {
     vi.mocked(updateStockItem).mockResolvedValue(toggledItems[1]);
 
     const user = userEvent.setup();
-    render(<StockItemsClient initialItems={null} />);
+    render(<StockItemsClient initialItems={null} renderedAt={Date.now()} />);
 
     await waitFor(() => {
       expect(screen.getByText("味噌")).toBeInTheDocument();
@@ -696,7 +699,7 @@ describe("StockItemsClient", () => {
     vi.mocked(fetchStockItems).mockResolvedValue(mockItems);
 
     const user = userEvent.setup();
-    render(<StockItemsClient initialItems={null} />);
+    render(<StockItemsClient initialItems={null} renderedAt={Date.now()} />);
 
     await waitFor(() => {
       expect(screen.getByText("醤油")).toBeInTheDocument();
@@ -723,7 +726,9 @@ describe("StockItemsClient", () => {
       },
     ];
 
-    render(<StockItemsClient initialItems={initialItems} />);
+    render(
+      <StockItemsClient initialItems={initialItems} renderedAt={Date.now()} />,
+    );
 
     expect(screen.getByText("SSR商品")).toBeInTheDocument();
     expect(fetchStockItems).not.toHaveBeenCalled();
@@ -733,7 +738,7 @@ describe("StockItemsClient", () => {
     const { fetchStockItems } = await import("@/lib/api");
     vi.mocked(fetchStockItems).mockReturnValue(new Promise(() => {}));
 
-    render(<StockItemsClient initialItems={null} />);
+    render(<StockItemsClient initialItems={null} renderedAt={Date.now()} />);
 
     expect(screen.getByText("Loading...")).toBeInTheDocument();
   });
@@ -759,7 +764,9 @@ describe("StockItemsClient", () => {
       },
     ];
 
-    render(<StockItemsClient initialItems={initialItems} />);
+    render(
+      <StockItemsClient initialItems={initialItems} renderedAt={Date.now()} />,
+    );
 
     expect(screen.getByText("SSR商品（authLoading中）")).toBeInTheDocument();
     expect(fetchStockItems).not.toHaveBeenCalled();

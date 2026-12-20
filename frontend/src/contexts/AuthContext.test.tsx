@@ -41,6 +41,10 @@ import {
 } from "@/lib/activeGroupCookie";
 import { fetchMyGroups } from "@/lib/authApi";
 import { getSupabaseClient } from "@/lib/supabaseClient";
+import {
+  createFakeCacheStorageWithSavedStockItems,
+  type FakeCacheStorage,
+} from "@/test-utils/fakeCacheStorage";
 
 const mockPush = vi.fn();
 const mockReplace = vi.fn();
@@ -834,6 +838,460 @@ describe("AuthContext", () => {
       // mount だけが購読する = 重複購読なし。
       expect(mockOnAuthStateChange).toHaveBeenCalledTimes(1);
     });
+  });
+});
+
+// Issue #360: Service Worker が保存した /stock-items の HTML を、前のユーザー・
+// 前のグループの在庫が出ないよう、サインアウト・グループ切り替え・ログイン開始で
+// 消す。ログインは /auth/callback（サーバー）から /stock-items へ直接移り、その
+// ナビゲーションを SW が保存済み HTML で即答するため、消すのは OAuth へ出る前
+// でなければ間に合わない。
+function UnconfirmedConsumer() {
+  const { group, initialGroupId, groupsUnconfirmed, loading } = useAuth();
+  if (loading) return <span>loading</span>;
+  return (
+    <span>
+      {`group=${group?.name ?? "null"};initial=${initialGroupId ?? "none"};unconfirmed=${groupsUnconfirmed}`}
+    </span>
+  );
+}
+function UnconfirmedConsumerWithAuth({
+  onReady,
+}: {
+  onReady: (auth: ReturnType<typeof useAuth>) => void;
+}) {
+  onReady(useAuth());
+  return <UnconfirmedConsumer />;
+}
+
+describe("所属グループの取得が通信エラーで失敗したとき", () => {
+  const session = { access_token: "tok", user: { id: "u1" } };
+
+  it("推測グループ（initialGroupId）を保ったまま未確定として扱う", async () => {
+    mockGetSession.mockResolvedValue({ data: { session } });
+    vi.mocked(fetchMyGroups).mockRejectedValue(
+      new TypeError("Failed to fetch"),
+    );
+    render(
+      <AuthProvider initialGroupId="g1">
+        <UnconfirmedConsumer />
+      </AuthProvider>,
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByText("group=null;initial=g1;unconfirmed=true"),
+      ).toBeInTheDocument(),
+    );
+  });
+
+  it("推測グループが無いときは従来どおり所属なし（未確定にしない）", async () => {
+    mockGetSession.mockResolvedValue({ data: { session } });
+    vi.mocked(fetchMyGroups).mockRejectedValue(
+      new TypeError("Failed to fetch"),
+    );
+    render(
+      <AuthProvider>
+        <UnconfirmedConsumer />
+      </AuthProvider>,
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByText("group=null;initial=none;unconfirmed=false"),
+      ).toBeInTheDocument(),
+    );
+  });
+
+  it("所属なし（403/404 の空配列）の取得結果は未確定ではなく所属なしとして確定する", async () => {
+    mockGetSession.mockResolvedValue({ data: { session } });
+    vi.mocked(fetchMyGroups).mockResolvedValue([]);
+    render(
+      <AuthProvider initialGroupId="g1">
+        <UnconfirmedConsumer />
+      </AuthProvider>,
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByText("group=null;initial=none;unconfirmed=false"),
+      ).toBeInTheDocument(),
+    );
+  });
+
+  it("online イベントで所属を取り直して確定する", async () => {
+    mockGetSession.mockResolvedValue({ data: { session } });
+    vi.mocked(fetchMyGroups)
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockResolvedValueOnce([
+        { groupId: "g1", name: "我が家", role: "owner" },
+      ]);
+    render(
+      <AuthProvider initialGroupId="g1">
+        <UnconfirmedConsumer />
+      </AuthProvider>,
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByText("group=null;initial=g1;unconfirmed=true"),
+      ).toBeInTheDocument(),
+    );
+    act(() => {
+      window.dispatchEvent(new Event("online"));
+    });
+    await waitFor(() =>
+      expect(
+        screen.getByText("group=我が家;initial=g1;unconfirmed=false"),
+      ).toBeInTheDocument(),
+    );
+    expect(fetchMyGroups).toHaveBeenCalledTimes(2);
+  });
+
+  it("取り直しが所属なしを返したら、未確定を解いて所属なしにする", async () => {
+    mockGetSession.mockResolvedValue({ data: { session } });
+    vi.mocked(fetchMyGroups)
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockResolvedValueOnce([]);
+    render(
+      <AuthProvider initialGroupId="g1">
+        <UnconfirmedConsumer />
+      </AuthProvider>,
+    );
+    await waitFor(() =>
+      expect(screen.getByText(/unconfirmed=true/)).toBeInTheDocument(),
+    );
+    act(() => {
+      window.dispatchEvent(new Event("online"));
+    });
+    await waitFor(() =>
+      expect(
+        screen.getByText("group=null;initial=none;unconfirmed=false"),
+      ).toBeInTheDocument(),
+    );
+  });
+
+  it("確定済みなら online イベントで取り直さない", async () => {
+    mockGetSession.mockResolvedValue({ data: { session } });
+    vi.mocked(fetchMyGroups).mockResolvedValue([
+      { groupId: "g1", name: "我が家", role: "owner" },
+    ]);
+    render(
+      <AuthProvider initialGroupId="g1">
+        <UnconfirmedConsumer />
+      </AuthProvider>,
+    );
+    await waitFor(() =>
+      expect(screen.getByText(/group=我が家/)).toBeInTheDocument(),
+    );
+    act(() => {
+      window.dispatchEvent(new Event("online"));
+    });
+    await flushPromises();
+    expect(fetchMyGroups).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("所属の未確定: 取り直しと後始末", () => {
+  const session = { access_token: "tok", user: { id: "u1" } };
+  const g1 = { groupId: "g1", name: "我が家", role: "owner" as const };
+
+  it("5xx（Error HTTP 500）でも推測グループを保って未確定になる", async () => {
+    mockGetSession.mockResolvedValue({ data: { session } });
+    vi.mocked(fetchMyGroups).mockRejectedValue(new Error("HTTP 500"));
+    render(
+      <AuthProvider initialGroupId="g1">
+        <UnconfirmedConsumer />
+      </AuthProvider>,
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByText("group=null;initial=g1;unconfirmed=true"),
+      ).toBeInTheDocument(),
+    );
+  });
+
+  it("推測グループが空文字のときは未確定にせず所属なしとして確定する", async () => {
+    mockGetSession.mockResolvedValue({ data: { session } });
+    vi.mocked(fetchMyGroups).mockRejectedValue(
+      new TypeError("Failed to fetch"),
+    );
+    render(
+      <AuthProvider initialGroupId="">
+        <UnconfirmedConsumer />
+      </AuthProvider>,
+    );
+    await waitFor(() =>
+      expect(screen.getByText(/unconfirmed=false/)).toBeInTheDocument(),
+    );
+  });
+
+  it("画面が表示に戻ったとき、未確定の間だけ所属を取り直す", async () => {
+    mockGetSession.mockResolvedValue({ data: { session } });
+    vi.mocked(fetchMyGroups)
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockResolvedValueOnce([g1]);
+    render(
+      <AuthProvider initialGroupId="g1">
+        <UnconfirmedConsumer />
+      </AuthProvider>,
+    );
+    await waitFor(() =>
+      expect(screen.getByText(/unconfirmed=true/)).toBeInTheDocument(),
+    );
+    act(() => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await waitFor(() =>
+      expect(
+        screen.getByText("group=我が家;initial=g1;unconfirmed=false"),
+      ).toBeInTheDocument(),
+    );
+    expect(fetchMyGroups).toHaveBeenCalledTimes(2);
+    act(() => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await flushPromises();
+    expect(fetchMyGroups).toHaveBeenCalledTimes(2);
+  });
+
+  it("セッションが無くなったら未確定を解く", async () => {
+    mockGetSession.mockResolvedValue({ data: { session } });
+    vi.mocked(fetchMyGroups).mockRejectedValue(
+      new TypeError("Failed to fetch"),
+    );
+    let stateCallback: (event: string, session: unknown) => void = () => {};
+    mockOnAuthStateChange.mockImplementation((cb) => {
+      stateCallback = cb;
+      return { data: { subscription: { unsubscribe: vi.fn() } } };
+    });
+    render(
+      <AuthProvider initialGroupId="g1">
+        <UnconfirmedConsumer />
+      </AuthProvider>,
+    );
+    await waitFor(() =>
+      expect(screen.getByText(/unconfirmed=true/)).toBeInTheDocument(),
+    );
+    act(() => {
+      stateCallback("SIGNED_OUT", null);
+    });
+    await waitFor(() =>
+      expect(screen.getByText(/unconfirmed=false/)).toBeInTheDocument(),
+    );
+  });
+
+  it("サインアウトすると未確定を解く", async () => {
+    mockGetSession.mockResolvedValue({ data: { session } });
+    mockSignOut.mockResolvedValue({ error: null });
+    vi.mocked(fetchMyGroups).mockRejectedValue(
+      new TypeError("Failed to fetch"),
+    );
+    let signOutFn: () => Promise<void> = async () => {};
+    render(
+      <AuthProvider initialGroupId="g1">
+        <UnconfirmedConsumerWithAuth onReady={(a) => (signOutFn = a.signOut)} />
+      </AuthProvider>,
+    );
+    await waitFor(() =>
+      expect(screen.getByText(/unconfirmed=true/)).toBeInTheDocument(),
+    );
+    await act(async () => {
+      await signOutFn();
+    });
+    expect(screen.getByText(/unconfirmed=false/)).toBeInTheDocument();
+  });
+
+  it("古い応答は捨てる: 確定したあとに、遅れて届いた失敗で未確定へ戻らない", async () => {
+    mockGetSession.mockResolvedValue({ data: { session } });
+    let rejectFirst: (e: unknown) => void = () => {};
+    vi.mocked(fetchMyGroups)
+      .mockReturnValueOnce(
+        new Promise((_, reject) => {
+          rejectFirst = reject;
+        }),
+      )
+      .mockResolvedValueOnce([g1]);
+    let refresh: () => Promise<void> = async () => {};
+    render(
+      <AuthProvider initialGroupId="g1">
+        <UnconfirmedConsumerWithAuth
+          onReady={(a) => (refresh = a.refreshGroup)}
+        />
+      </AuthProvider>,
+    );
+    await waitFor(() => expect(fetchMyGroups).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(typeof refresh).toBe("function"));
+    // 1 本目が未着のうちに、強制再取得（2 本目）が成功する
+    await act(async () => {
+      await refresh();
+    });
+    await waitFor(() =>
+      expect(
+        screen.getByText("group=我が家;initial=g1;unconfirmed=false"),
+      ).toBeInTheDocument(),
+    );
+    await act(async () => {
+      rejectFirst(new TypeError("Failed to fetch"));
+      await flushPromises();
+    });
+    expect(
+      screen.getByText("group=我が家;initial=g1;unconfirmed=false"),
+    ).toBeInTheDocument();
+  });
+
+  describe("推測グループが所属に含まれないとき", () => {
+    let storage: FakeCacheStorage;
+    beforeEach(async () => {
+      storage = await createFakeCacheStorageWithSavedStockItems();
+      vi.stubGlobal("caches", storage);
+    });
+    afterEach(() => {
+      vi.unstubAllGlobals();
+    });
+
+    it("保存済みの在庫一覧を消す", async () => {
+      mockGetSession.mockResolvedValue({ data: { session } });
+      vi.mocked(fetchMyGroups).mockResolvedValue([
+        { groupId: "g2", name: "実家", role: "member" },
+      ]);
+      render(
+        <AuthProvider initialGroupId="g1">
+          <UnconfirmedConsumer />
+        </AuthProvider>,
+      );
+      await waitFor(() =>
+        expect(screen.getByText(/group=実家/)).toBeInTheDocument(),
+      );
+      await waitFor(() =>
+        expect(
+          storage.hasEntry("pantry-stock-items-page", "/stock-items"),
+        ).toBe(false),
+      );
+    });
+
+    it("推測グループが所属に含まれるなら消さない", async () => {
+      mockGetSession.mockResolvedValue({ data: { session } });
+      vi.mocked(fetchMyGroups).mockResolvedValue([g1]);
+      render(
+        <AuthProvider initialGroupId="g1">
+          <UnconfirmedConsumer />
+        </AuthProvider>,
+      );
+      await waitFor(() =>
+        expect(screen.getByText(/group=我が家/)).toBeInTheDocument(),
+      );
+      await flushPromises();
+      expect(storage.hasEntry("pantry-stock-items-page", "/stock-items")).toBe(
+        true,
+      );
+    });
+  });
+});
+
+describe("保存済みの在庫一覧の破棄", () => {
+  const PAGE_CACHE = "pantry-stock-items-page";
+  let storage: FakeCacheStorage;
+  let deletedAt: number | undefined;
+
+  beforeEach(async () => {
+    storage = await createFakeCacheStorageWithSavedStockItems();
+    deletedAt = undefined;
+    // 消えた瞬間を記録し、Supabase 呼び出しとの前後を比べる
+    const originalDelete = storage.delete.bind(storage);
+    storage.delete = async (name: string) => {
+      if (name === PAGE_CACHE) deletedAt ??= performance.now();
+      return originalDelete(name);
+    };
+    const page = await storage.open(PAGE_CACHE);
+    const originalEntryDelete = page.delete.bind(page);
+    page.delete = async (request) => {
+      deletedAt ??= performance.now();
+      return originalEntryDelete(request);
+    };
+    vi.stubGlobal("caches", storage);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  async function renderSignedIn(groups: GroupInfo[]) {
+    const session = { access_token: "tok", user: { id: "u1" } };
+    mockGetSession.mockResolvedValue({ data: { session } });
+    vi.mocked(fetchMyGroups).mockResolvedValue(groups);
+    let captured: InitialGroupCaptureHandle | null = null;
+    render(
+      <AuthProvider>
+        <InitialGroupCapture onReady={(h) => (captured = h)} />
+      </AuthProvider>,
+    );
+    await waitFor(() =>
+      expect(
+        (captured as InitialGroupCaptureHandle | null)?.groups.length,
+      ).toBe(groups.length),
+    );
+    return () => captured as InitialGroupCaptureHandle | null;
+  }
+
+  it("サインアウトすると、Supabase のサインアウトより前に保存済みの一覧が消える", async () => {
+    let supabaseSignOutAt: number | undefined;
+    mockSignOut.mockImplementation(async () => {
+      supabaseSignOutAt = performance.now();
+      return { error: null };
+    });
+    const handle = await renderSignedIn([
+      { groupId: "g1", name: "我が家", role: "owner" },
+    ]);
+
+    await act(async () => {
+      await handle()?.signOut();
+    });
+
+    expect(storage.hasEntry(PAGE_CACHE, "/stock-items")).toBe(false);
+    expect(storage.hasEntry("pantry-static-assets", "/icon-192.png")).toBe(
+      true,
+    );
+    expect(deletedAt).toBeDefined();
+    expect(supabaseSignOutAt).toBeDefined();
+    expect(deletedAt as number).toBeLessThanOrEqual(
+      supabaseSignOutAt as number,
+    );
+  });
+
+  it("グループを切り替えると、保存済みの一覧が消える", async () => {
+    const handle = await renderSignedIn([
+      { groupId: "g1", name: "我が家", role: "owner" },
+      { groupId: "g2", name: "実家", role: "member" },
+    ]);
+
+    act(() => {
+      handle()?.switchGroup("g2");
+    });
+
+    await waitFor(() => {
+      expect(storage.hasEntry(PAGE_CACHE, "/stock-items")).toBe(false);
+    });
+  });
+
+  it("Google ログインを始めると、OAuth へ移る前に保存済みの一覧が消える", async () => {
+    mockGetSession.mockResolvedValue({ data: { session: null } });
+    let oauthStartedAt: number | undefined;
+    mockSignInWithOAuth.mockImplementation(async () => {
+      oauthStartedAt = performance.now();
+      return { data: {}, error: null };
+    });
+    let captured: SignInCaptureHandle | null = null;
+    render(
+      <AuthProvider>
+        <SignInCapture onReady={(h) => (captured = h)} />
+      </AuthProvider>,
+    );
+
+    await act(async () => {
+      await (captured as SignInCaptureHandle | null)?.signInWithGoogle();
+    });
+
+    expect(storage.hasEntry(PAGE_CACHE, "/stock-items")).toBe(false);
+    expect(deletedAt).toBeDefined();
+    expect(oauthStartedAt).toBeDefined();
+    expect(deletedAt as number).toBeLessThanOrEqual(oauthStartedAt as number);
   });
 });
 
