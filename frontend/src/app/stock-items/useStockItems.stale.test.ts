@@ -461,4 +461,58 @@ describe("古い一覧の取得が圏外で失敗したあと通信が戻った�
     expect(clearStockItemsPageCache).toHaveBeenCalled();
     expect(onAccessDenied).toHaveBeenCalledWith(401);
   });
+
+  it("トークンがまだ無いときは、online でも取り直さない", async () => {
+    const { result } = renderStale(vi.fn(), { groupId: "group-x", token: "" });
+    await act(async () => {});
+    expect(result.current.staleAgeMs).not.toBeNull();
+
+    await act(async () => {
+      window.dispatchEvent(new Event("online"));
+    });
+
+    expect(fetchStockItems).not.toHaveBeenCalled();
+  });
+
+  it("取り直し中にアンマウントされたら、後から 401 で拒否されても消去・onAccessDenied をしない", async () => {
+    const retry = deferred<StockItem[]>();
+    vi.mocked(fetchStockItems)
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockReturnValueOnce(retry.promise);
+    vi.mocked(refreshAccessToken).mockResolvedValue({ kind: "denied" });
+    const { onAccessDenied, unmount } = renderStale();
+    await waitFor(() => expect(fetchStockItems).toHaveBeenCalledTimes(1));
+    await act(async () => {});
+    await act(async () => {
+      window.dispatchEvent(new Event("online"));
+    });
+    expect(fetchStockItems).toHaveBeenCalledTimes(2);
+
+    unmount();
+    await act(async () => retry.reject(new HttpError(401)));
+
+    expect(refreshAccessToken).not.toHaveBeenCalled();
+    expect(clearStockItemsPageCache).not.toHaveBeenCalled();
+    expect(onAccessDenied).not.toHaveBeenCalled();
+  });
+
+  it("拒否が確定した後は、online が来ても取り直さず、消去・onAccessDenied を繰り返さない", async () => {
+    vi.mocked(fetchStockItems)
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockRejectedValueOnce(new HttpError(403));
+    const { onAccessDenied } = renderStale();
+    await waitFor(() => expect(fetchStockItems).toHaveBeenCalledTimes(1));
+    await act(async () => {});
+
+    await act(async () => {
+      window.dispatchEvent(new Event("online"));
+    });
+    await act(async () => {
+      window.dispatchEvent(new Event("online"));
+    });
+
+    expect(fetchStockItems).toHaveBeenCalledTimes(2);
+    expect(onAccessDenied).toHaveBeenCalledTimes(1);
+    expect(clearStockItemsPageCache).toHaveBeenCalledTimes(1);
+  });
 });

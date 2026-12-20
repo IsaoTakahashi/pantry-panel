@@ -218,6 +218,8 @@ export function useStockItems(
       }
       if (groupId !== effectiveGroupIdRef.current) return;
       if (!isAccessDenied(rejection)) return;
+      // 拒否が確定したら古い表示の取り直しを止め、同じ消去・通知を繰り返さない。
+      staleActiveRef.current = false;
       await clearStockItemsPageCache();
       onAccessDeniedRef.current?.(rejection.status);
     },
@@ -349,20 +351,26 @@ export function useStockItems(
   const staleRefetchInFlightRef = useRef(false);
   useEffect(() => {
     if (!isStaleShown) return;
+    let disposed = false;
     const refetch = () => {
       const groupId = effectiveGroupIdRef.current;
       if (
         !staleActiveRef.current ||
         staleRefetchInFlightRef.current ||
-        !groupId
+        !groupId ||
+        !accessTokenRef.current
       ) {
         return;
       }
       staleRefetchInFlightRef.current = true;
       const fetchId = ++latestFetchRef.current;
       fetchStockItems(accessTokenRef.current, groupId)
-        .then((data) => applyFetched(fetchId, groupId, data))
-        .catch((err) => handleStaleRejection(err, groupId))
+        .then((data) => {
+          if (!disposed) applyFetched(fetchId, groupId, data);
+        })
+        .catch((err) => {
+          if (!disposed) return handleStaleRejection(err, groupId);
+        })
         .finally(() => {
           staleRefetchInFlightRef.current = false;
         });
@@ -373,6 +381,7 @@ export function useStockItems(
     window.addEventListener("online", refetch);
     document.addEventListener("visibilitychange", onVisibilityChange);
     return () => {
+      disposed = true;
       window.removeEventListener("online", refetch);
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };

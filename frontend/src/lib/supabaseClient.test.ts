@@ -83,12 +83,18 @@ describe("refreshAccessToken", () => {
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = "anon-key";
   });
 
-  async function loadWithRefresh(result: unknown, session: unknown = null) {
+  async function loadWithRefresh(
+    result: unknown,
+    session: unknown = null,
+    sessionError: unknown = null,
+  ) {
     const { createBrowserClient } = await import("@supabase/ssr");
     vi.mocked(createBrowserClient).mockReturnValueOnce({
       auth: {
         refreshSession: vi.fn().mockResolvedValue(result),
-        getSession: vi.fn().mockResolvedValue({ data: { session } }),
+        getSession: vi
+          .fn()
+          .mockResolvedValue({ data: { session }, error: sessionError }),
       },
     } as never);
     return import("./supabaseClient");
@@ -148,6 +154,18 @@ describe("refreshAccessToken", () => {
       error: new AuthRefreshDiscardedError(),
     });
     expect(await refreshAccessToken()).toEqual({ kind: "denied" });
+  });
+
+  it("更新が破棄され、読み直しが通信エラーなら圏外として返す（拒否にしない）", async () => {
+    const { AuthRefreshDiscardedError, AuthRetryableFetchError } = await import(
+      "@supabase/supabase-js"
+    );
+    const { refreshAccessToken } = await loadWithRefresh(
+      { data: { session: null }, error: new AuthRefreshDiscardedError() },
+      null,
+      new AuthRetryableFetchError("Failed to fetch", 0),
+    );
+    expect(await refreshAccessToken()).toEqual({ kind: "offline" });
   });
 
   it("クライアントが無効なら拒否として返す", async () => {

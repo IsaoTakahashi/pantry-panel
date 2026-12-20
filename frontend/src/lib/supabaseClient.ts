@@ -62,7 +62,8 @@ export async function refreshAccessToken(): Promise<RefreshResult> {
   // 別タブなどが先にリフレッシュトークンを回転させると、この更新は破棄される。
   // セッション自体は有効なので、保存されたセッションを読み直す。
   if (isAuthRefreshDiscardedError(error)) {
-    const { data: stored } = await client.auth.getSession();
+    const { data: stored, error: readError } = await client.auth.getSession();
+    if (isAuthRetryableFetchError(readError)) return { kind: "offline" };
     const storedToken = stored.session?.access_token;
     return storedToken
       ? { kind: "refreshed", token: storedToken }
