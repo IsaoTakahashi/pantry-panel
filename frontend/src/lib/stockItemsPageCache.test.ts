@@ -143,7 +143,7 @@ async function runCacheWillUpdate(response: Response) {
   return cacheWillUpdate({
     request: new Request(STOCK_ITEMS_URL),
     response,
-    state: undefined,
+    state: { startedAt: Date.now() },
   } as unknown as CacheWillUpdateParam);
 }
 

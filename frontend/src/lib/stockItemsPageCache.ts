@@ -41,9 +41,13 @@ async function readClearedAt(): Promise<number> {
   return saved ? Number(await saved.text()) : 0;
 }
 
+// Serwist always passes the per-request plugin state; its type just marks it
+// optional.
+type RevalidationState = { startedAt: number };
+
 export const stockItemsPageCachePlugin: SerwistPlugin = {
   handlerWillStart: async ({ state }) => {
-    if (state) state.startedAt = Date.now();
+    (state as RevalidationState).startedAt = Date.now();
   },
 
   // Keep a single entry whatever the query string (e.g. ?utm_source=...).
@@ -63,14 +67,22 @@ export const stockItemsPageCachePlugin: SerwistPlugin = {
     }
     if (response.status !== 200) return null;
 
-    const startedAt: number | undefined = state?.startedAt;
-    if (startedAt !== undefined && startedAt < (await readClearedAt())) {
-      return null;
-    }
-
+    // Reading the ~260KB body can take hundreds of ms on mobile, so the clear
+    // time is checked after it. cacheDidUpdate covers a clear that lands
+    // between this return and the write.
     const html = await response.clone().text();
-    if (isCacheableStockItemsHtml(html)) return response;
+    if (isCacheableStockItemsHtml(html)) {
+      return (state as RevalidationState).startedAt < (await readClearedAt())
+        ? null
+        : response;
+    }
     if (isAuthRedirectHtml(html)) await clearStockItemsPageCache();
     return null;
+  },
+
+  cacheDidUpdate: async ({ cacheName, request, state }) => {
+    if ((state as RevalidationState).startedAt < (await readClearedAt())) {
+      await (await caches.open(cacheName)).delete(request);
+    }
   },
 };
