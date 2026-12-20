@@ -8,7 +8,7 @@
 ### Requirement: 認証済みかつグループ確定または推測できる場合に子要素をレンダーする
 `AuthGuard` は、Supabase 認証が有効な環境で、`(session` が存在する、または `initialAuthenticated` が true かつ `loading` が true`)` であり、かつ `group`(確定グループ)または `initialGroupId`(SSRがcookieから読んで渡した値、またはcookie未設定時は `localStorage` にキャッシュされた値。Issue #182 以前は `speculativeGroupId` という名称だった)のいずれかが存在する場合、`loading` の完了を待たずに children をレンダーする SHALL。
 
-`initialAuthenticated` は「サーバー（middleware）が既にこのリクエストの認証を検証済み」という一度きりの事実であり、`loading` が `true` の間（＝クライアント側の `getSession()` がまだ解決していない間）のみ `session` の代わりとして扱う MUST。`loading` が `false` になった後は、たとえ `initialAuthenticated` が true のままでも `session` の実際の値のみを見る MUST——そうしないと、クライアント側で `session` が `null` に確定した後（別タブでの signOut、トークン失効等）も children を描画し続けてしまい、後述の受動的セッション喪失フォールバックが到達不能になる。
+`initialAuthenticated` は「サーバーがこのリクエストのセッション cookie から、期限内のアクセストークンを読み取れた」という一度きりの事実（署名は未検証。`ssr-session-auth` capability）であり、`loading` が `true` の間（＝クライアント側の `getSession()` がまだ解決していない間）のみ `session` の代わりとして扱う MUST。`loading` が `false` になった後は、たとえ `initialAuthenticated` が true のままでも `session` の実際の値のみを見る MUST——そうしないと、クライアント側で `session` が `null` に確定した後（別タブでの signOut、トークン失効等）も children を描画し続けてしまい、後述の受動的セッション喪失フォールバックが到達不能になる。
 
 #### Scenario: セッションと確定グループがあれば即座にレンダーする
 - **WHEN** `session` と `group` が両方存在する
@@ -32,7 +32,7 @@
 - **THEN** children はレンダーされず `null` を返す
 
 ### Requirement: 確定結果に基づいてのみリダイレクトする
-`AuthGuard` は `loading` が `false` になった後の確定済み `group` の状態のみに基づいてリダイレクトを判断する SHALL。`initialGroupId`・`initialAuthenticated` の有無はリダイレクト判断に使用しない MUST。未ログイン時のリダイレクトは `middleware`（`ssr-session-auth` capability）が担い、`AuthGuard` はこれを行わない MUST NOT。
+`AuthGuard` は `loading` が `false` になった後の確定済み `group` の状態のみに基づいてリダイレクトを判断する SHALL。`initialGroupId`・`initialAuthenticated` の有無はリダイレクト判断に使用しない MUST。未ログイン時のサーバー側のリダイレクトは、`middleware` とルーティングのリダイレクト規則（`ssr-session-auth` capability）が担い、`AuthGuard` はこれを行わない MUST NOT。
 
 #### Scenario: loading 完了後にグループが無ければ no-group へリダイレクトする
 - **WHEN** `loading` が `false` になり `session` はあるが `group` が `null` である(推測グループIDの有無に関わらず)
