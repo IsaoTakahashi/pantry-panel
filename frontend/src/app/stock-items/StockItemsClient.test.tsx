@@ -799,3 +799,160 @@ describe("StockItemsClient", () => {
     expect(fetchStockItems).not.toHaveBeenCalled();
   });
 });
+
+// Issue #379: 買いたいの切り替え・削除・画像の変更が失敗しても一覧は残し、
+// 一覧の上（FilterBar の上）に role="alert" の帯で知らせる。
+describe("StockItemsClient: 変更の失敗は一覧を残したまま帯で知らせる", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.resetAllMocks();
+  });
+
+  async function renderList() {
+    const { fetchStockItems } = await import("@/lib/api");
+    vi.mocked(fetchStockItems).mockResolvedValue(mockItems);
+    const user = userEvent.setup();
+    render(<StockItemsClient initialItems={null} renderedAt={Date.now()} />);
+    await screen.findByText("醤油");
+    return user;
+  }
+
+  function expectListStillVisible() {
+    expect(screen.getByRole("article", { name: "醤油" })).toBeInTheDocument();
+    expect(screen.getByRole("article", { name: "味噌" })).toBeInTheDocument();
+    expect(
+      screen.queryByText("商品を取得できませんでした"),
+    ).not.toBeInTheDocument();
+  }
+
+  async function clickToggle(user: ReturnType<typeof userEvent.setup>) {
+    const shoyuArticle = screen.getByRole("article", { name: "醤油" });
+    await user.click(
+      within(shoyuArticle).getByRole("button", { name: "want to buy" }),
+    );
+  }
+
+  it("買いたいの切り替えが失敗すると、一覧の上に帯が出て一覧は残る", async () => {
+    const { updateStockItem } = await import("@/lib/api");
+    vi.mocked(updateStockItem).mockRejectedValueOnce(new Error("HTTP 500"));
+    const user = await renderList();
+
+    await clickToggle(user);
+    await waitFor(() => expect(updateStockItem).toHaveBeenCalled());
+
+    const banner = await screen.findByRole("alert");
+    expect(banner).toHaveTextContent("買いたいの切り替えに失敗しました");
+    expectListStillVisible();
+    // 帯は絞り込み（FilterBar）と一覧より前（上）にある
+    const search = screen.getByRole("searchbox", { name: "検索" });
+    expect(
+      banner.compareDocumentPosition(search) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      banner.compareDocumentPosition(
+        screen.getByRole("article", { name: "醤油" }),
+      ) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    // 楽観的な切り替えは戻る
+    expect(
+      within(screen.getByRole("article", { name: "醤油" })).getByRole(
+        "button",
+        { name: "want to buy" },
+      ),
+    ).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("削除が失敗すると、帯が出て商品は一覧に残る", async () => {
+    const { deleteStockItem } = await import("@/lib/api");
+    vi.mocked(deleteStockItem).mockRejectedValueOnce(new Error("HTTP 500"));
+    const user = await renderList();
+
+    const shoyuArticle = screen.getByRole("article", { name: "醤油" });
+    await user.click(
+      within(shoyuArticle).getByRole("button", { name: "削除" }),
+    );
+    await user.click(await screen.findByRole("button", { name: "確認" }));
+    await waitFor(() => expect(deleteStockItem).toHaveBeenCalled());
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "削除できませんでした",
+    );
+    expectListStillVisible();
+  });
+
+  it("画像の変更が失敗すると、帯が出て一覧は残る", async () => {
+    const { searchImages, updateStockItem } = await import("@/lib/api");
+    vi.mocked(searchImages).mockResolvedValue([
+      {
+        imageUrl: "https://x/a.jpg",
+        thumbnailUrl: "https://x/a-t.jpg",
+        title: "候補A",
+      },
+    ]);
+    vi.mocked(updateStockItem).mockRejectedValueOnce(new Error("HTTP 500"));
+    const user = await renderList();
+
+    const shoyuArticle = screen.getByRole("article", { name: "醤油" });
+    await user.click(
+      within(shoyuArticle).getByRole("button", { name: "画像を設定" }),
+    );
+    await user.click(await screen.findByAltText("候補A"));
+    await waitFor(() =>
+      expect(updateStockItem).toHaveBeenCalledWith(
+        "1",
+        { imageUrl: "https://x/a.jpg" },
+        "test-token",
+        "group-1",
+      ),
+    );
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "画像を変更できませんでした",
+    );
+    expectListStillVisible();
+  });
+
+  it("「エラーを閉じる」を押すと帯が消え、一覧は残る", async () => {
+    const { updateStockItem } = await import("@/lib/api");
+    vi.mocked(updateStockItem).mockRejectedValueOnce(new Error("HTTP 500"));
+    const user = await renderList();
+
+    await clickToggle(user);
+    await waitFor(() => expect(updateStockItem).toHaveBeenCalled());
+    const banner = await screen.findByRole("alert");
+
+    await user.click(
+      within(banner).getByRole("button", { name: "エラーを閉じる" }),
+    );
+
+    await waitFor(() =>
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument(),
+    );
+    expectListStillVisible();
+  });
+
+  it("帯が出たあと、買いたいの切り替えが成功すると帯が消える", async () => {
+    const { updateStockItem } = await import("@/lib/api");
+    vi.mocked(updateStockItem)
+      .mockRejectedValueOnce(new Error("HTTP 500"))
+      .mockResolvedValueOnce({
+        ...mockItems[0],
+        wantToBuy: true,
+        sortedAt: "2026-01-03T00:00:00Z",
+      });
+    const user = await renderList();
+
+    await clickToggle(user);
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "買いたいの切り替えに失敗しました",
+    );
+
+    await clickToggle(user);
+    await waitFor(() => expect(updateStockItem).toHaveBeenCalledTimes(2));
+
+    await waitFor(() =>
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument(),
+    );
+    expectListStillVisible();
+  });
+});

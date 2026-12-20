@@ -1,7 +1,7 @@
 ## 1. テスト設計（test-design サブエージェント）
 
-- [ ] 1.1 specs の Scenario を、単体（vitest、hook と `StockItemsClient`）と E2E のどちらで確かめるか対応表にし、proposal.md の「ユーザーシナリオとテスト設計」に残す
-- [ ] 1.2 実装に先立つ失敗するテスト（hook の `mutationError` と `dismissMutationError`、`StockItemsClient` で切り替え・削除・画像の変更が失敗したときに帯が出て一覧が残ること、× と次の成功で帯が消えること）を書き、意図どおり失敗することを確認する
+- [x] 1.1 specs の Scenario を、単体（vitest、hook と `StockItemsClient`）と E2E のどちらで確かめるか対応表にし、proposal.md の「ユーザーシナリオとテスト設計」に残す
+- [x] 1.2 実装に先立つ失敗するテスト（hook の `mutationError` と `dismissMutationError`、`StockItemsClient` で切り替え・削除・画像の変更が失敗したときに帯が出て一覧が残ること、× と次の成功で帯が消えること）を書き、意図どおり失敗することを確認する
 
 ## 2. 実装
 
