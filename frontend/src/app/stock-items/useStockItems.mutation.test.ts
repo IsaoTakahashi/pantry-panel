@@ -6,6 +6,7 @@ import {
   fetchStockItems,
   updateStockItem,
 } from "@/lib/api";
+import { createGroup, updateGroupName } from "@/lib/authApi";
 import { useStockItemsRealtime } from "@/lib/useStockItemsRealtime";
 import type { StockItem } from "@/types/stockItem";
 import { useStockItems } from "./useStockItems";
@@ -266,7 +267,10 @@ describe("買いたい切り替えの失敗は、対象の商品だけをもと�
     });
 
     expect(result.current.items).toEqual([shoyuRenamed, miso, sato]);
-    expect(result.current.error).toBe("更新に失敗しました");
+    expect(result.current.mutationError).toBe(
+      "買いたいの切り替えに失敗しました",
+    );
+    expect(result.current.error).toBeNull();
   });
 
   it("他に変更がなければ、押す前の一覧に戻りエラーが出る", async () => {
@@ -280,7 +284,10 @@ describe("買いたい切り替えの失敗は、対象の商品だけをもと�
     });
 
     expect(result.current.items).toEqual(serverList);
-    expect(result.current.error).toBe("更新に失敗しました");
+    expect(result.current.mutationError).toBe(
+      "買いたいの切り替えに失敗しました",
+    );
+    expect(result.current.error).toBeNull();
   });
 });
 
@@ -485,5 +492,215 @@ describe("古い一覧を表示中の変更は、全件を取り直して反映�
       "test-token",
       "group-1",
     );
+  });
+});
+
+// Issue #379: 変更の失敗は一覧の取得の失敗（error）と分け、mutationError に
+// 操作ごとの固定文言で入れる。変更の成功と dismissMutationError で消え、
+// 一覧の取得の成功では消えない。
+type Loaded = Awaited<ReturnType<typeof renderLoaded>>["result"];
+
+type MutationCase = {
+  name: string;
+  message: string;
+  fail: () => void;
+  succeed: () => void;
+  run: (result: Loaded) => Promise<void>;
+};
+
+const mutationCases: MutationCase[] = [
+  {
+    name: "handleToggleWantToBuy",
+    message: "買いたいの切り替えに失敗しました",
+    fail: () =>
+      vi.mocked(updateStockItem).mockRejectedValueOnce(new Error("HTTP 500")),
+    succeed: () =>
+      vi.mocked(updateStockItem).mockResolvedValueOnce({
+        ...sato,
+        wantToBuy: true,
+        sortedAt: "2026-12-20T04:00:00Z",
+      }),
+    run: async (result) => {
+      await act(async () => {
+        await result.current.handleToggleWantToBuy(sato);
+      });
+    },
+  },
+  {
+    name: "handleConfirmDelete",
+    message: "削除できませんでした",
+    fail: () =>
+      vi.mocked(deleteStockItem).mockRejectedValueOnce(new Error("HTTP 500")),
+    succeed: () => vi.mocked(deleteStockItem).mockResolvedValueOnce(undefined),
+    run: async (result) => {
+      act(() => {
+        result.current.handleDelete(sato);
+      });
+      await act(async () => {
+        await result.current.handleConfirmDelete();
+      });
+    },
+  },
+  {
+    name: "handleImageSelect",
+    message: "画像を変更できませんでした",
+    fail: () =>
+      vi.mocked(updateStockItem).mockRejectedValueOnce(new Error("HTTP 500")),
+    succeed: () =>
+      vi
+        .mocked(updateStockItem)
+        .mockResolvedValueOnce({ ...sato, imageUrl: "https://x/a.jpg" }),
+    run: async (result) => {
+      act(() => {
+        result.current.handleOpenImageEdit(sato);
+      });
+      await act(async () => {
+        await result.current.handleImageSelect("https://x/a.jpg");
+      });
+    },
+  },
+  {
+    name: "handleRenameGroup",
+    message: "グループ名を変更できませんでした",
+    fail: () =>
+      vi.mocked(updateGroupName).mockRejectedValueOnce(new Error("HTTP 500")),
+    succeed: () => vi.mocked(updateGroupName).mockResolvedValueOnce(undefined),
+    run: async (result) => {
+      await act(async () => {
+        await result.current.handleRenameGroup("group-1", "新しい名前");
+      });
+    },
+  },
+  {
+    name: "handleCreateNewGroup",
+    message: "グループを作成できませんでした",
+    fail: () =>
+      vi.mocked(createGroup).mockRejectedValueOnce(new Error("HTTP 500")),
+    succeed: () =>
+      vi.mocked(createGroup).mockResolvedValueOnce({
+        id: "group-2",
+        name: "新しいグループ",
+        createdAt: "2026-12-20T00:00:00Z",
+      }),
+    run: async (result) => {
+      await act(async () => {
+        await result.current.handleCreateNewGroup("新しいグループ");
+      });
+    },
+  },
+];
+
+describe("変更の失敗は mutationError に操作ごとの文言で入り、error は変えない", () => {
+  it("読み込み直後は mutationError が null", async () => {
+    const { result } = await renderLoaded();
+    expect(result.current.mutationError).toBeNull();
+  });
+
+  it.each(mutationCases)(
+    "$name: 失敗すると mutationError に「$message」が入り、error は null のまま、一覧は残る",
+    async ({ message, fail, run }) => {
+      const { result } = await renderLoaded();
+      fail();
+
+      await run(result);
+
+      expect(result.current.mutationError).toBe(message);
+      expect(result.current.error).toBeNull();
+      expect(result.current.items).toEqual(serverList);
+    },
+  );
+
+  it.each(mutationCases)(
+    "$name: 失敗のあとに同じ操作が成功すると mutationError が消える",
+    async ({ message, fail, succeed, run }) => {
+      const { result } = await renderLoaded();
+      fail();
+      await run(result);
+      expect(result.current.mutationError).toBe(message);
+
+      succeed();
+      await run(result);
+
+      expect(result.current.mutationError).toBeNull();
+    },
+  );
+
+  it("別の操作の成功でも mutationError が消える（削除の失敗のあとに買いたいの切り替えが成功）", async () => {
+    const [toggle, remove] = mutationCases;
+    const { result } = await renderLoaded();
+    remove.fail();
+    await remove.run(result);
+    expect(result.current.mutationError).toBe("削除できませんでした");
+
+    toggle.succeed();
+    await toggle.run(result);
+
+    expect(result.current.mutationError).toBeNull();
+  });
+
+  it("dismissMutationError で mutationError が消える", async () => {
+    const [toggle] = mutationCases;
+    const { result } = await renderLoaded();
+    toggle.fail();
+    await toggle.run(result);
+    expect(result.current.mutationError).toBe(
+      "買いたいの切り替えに失敗しました",
+    );
+
+    act(() => {
+      result.current.dismissMutationError();
+    });
+
+    expect(result.current.mutationError).toBeNull();
+    expect(result.current.items).toEqual(serverList);
+  });
+
+  it("グループを切り替えると mutationError が消える", async () => {
+    const [toggle] = mutationCases;
+    const group2List = [item("g2", "米", "2026-12-20T00:00:00Z")];
+    vi.mocked(fetchStockItems).mockImplementation(async (_token, groupId) =>
+      groupId === "group-2" ? group2List : serverList,
+    );
+    const { result, rerender } = renderHook(
+      ({ groupId }: { groupId: string }) =>
+        useStockItems("test-token", groupId, vi.fn(), true, null),
+      { initialProps: { groupId: "group-1" } },
+    );
+    await waitFor(() => expect(result.current.items).toEqual(serverList));
+    toggle.fail();
+    await toggle.run(result);
+    expect(result.current.mutationError).toBe(
+      "買いたいの切り替えに失敗しました",
+    );
+
+    rerender({ groupId: "group-2" });
+    await waitFor(() => expect(result.current.items).toEqual(group2List));
+
+    expect(result.current.mutationError).toBeNull();
+  });
+
+  it("Realtime の通知で一覧を取り直して成功しても、mutationError は消えない", async () => {
+    const [toggle] = mutationCases;
+    const { result } = await renderLoaded();
+    toggle.fail();
+    await toggle.run(result);
+    expect(result.current.mutationError).toBe(
+      "買いたいの切り替えに失敗しました",
+    );
+
+    const shoyuRenamed = { ...shoyu, name: "濃口醤油" };
+    vi.mocked(fetchStockItems).mockResolvedValue([shoyuRenamed, miso, sato]);
+    await act(async () => {
+      triggerRealtime();
+    });
+    await waitFor(() =>
+      expect(result.current.items).toEqual([shoyuRenamed, miso, sato]),
+    );
+    expect(fetchStockItems).toHaveBeenCalledTimes(2);
+
+    expect(result.current.mutationError).toBe(
+      "買いたいの切り替えに失敗しました",
+    );
+    expect(result.current.error).toBeNull();
   });
 });

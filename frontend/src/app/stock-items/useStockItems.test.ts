@@ -655,21 +655,10 @@ describe("useStockItems", () => {
 
       // 楽観的更新が元に戻る
       expect(result.current.items).toEqual(itemsBefore);
-      expect(result.current.error).toBe("更新に失敗しました");
-    });
-
-    it("handleToggleWantToBuy が成功すると error が null になる", async () => {
-      const toggledItem = { ...mockItems[0], wantToBuy: true };
-      vi.mocked(fetchStockItems).mockResolvedValueOnce(mockItems);
-      vi.mocked(updateStockItem).mockResolvedValue(toggledItem);
-
-      const { result } = renderHook(() => useStockItems(...defaultArgs));
-      await waitFor(() => expect(result.current.loading).toBe(false));
-
-      await act(async () => {
-        await result.current.handleToggleWantToBuy(mockItems[0]);
-      });
-
+      // 変更の失敗は一覧の取得の失敗（error）とは別に、操作ごとの文言で伝える（#379）
+      expect(result.current.mutationError).toBe(
+        "買いたいの切り替えに失敗しました",
+      );
       expect(result.current.error).toBeNull();
     });
   });
@@ -710,7 +699,7 @@ describe("useStockItems", () => {
       expect(result.current.error).toBeNull();
     });
 
-    it("handleConfirmDelete が API エラーで error をセットする", async () => {
+    it("handleConfirmDelete が API エラーで mutationError をセットし、error は変えず、商品は残る", async () => {
       vi.mocked(fetchStockItems).mockResolvedValue(mockItems);
       vi.mocked(deleteStockItem).mockRejectedValue(
         new Error("削除に失敗しました"),
@@ -727,7 +716,9 @@ describe("useStockItems", () => {
         await result.current.handleConfirmDelete();
       });
 
-      expect(result.current.error).toBe("削除に失敗しました");
+      expect(result.current.mutationError).toBe("削除できませんでした");
+      expect(result.current.error).toBeNull();
+      expect(result.current.items).toEqual(mockItems);
     });
 
     it("handleConfirmDelete が API エラーで confirmDeleteItem を null にリセットする", async () => {
@@ -749,7 +740,7 @@ describe("useStockItems", () => {
       });
 
       expect(result.current.confirmDeleteItem).toBeNull();
-      expect(result.current.error).toBe("削除に失敗しました");
+      expect(result.current.mutationError).toBe("削除できませんでした");
     });
   });
 
@@ -780,7 +771,7 @@ describe("useStockItems", () => {
   });
 
   describe("handleImageSelect", () => {
-    it("handleImageSelect が API エラーで error をセットする", async () => {
+    it("handleImageSelect が API エラーで mutationError をセットし、error は変えない", async () => {
       vi.mocked(fetchStockItems).mockResolvedValue(mockItems);
       vi.mocked(updateStockItem).mockRejectedValue(
         new Error("画像の更新に失敗しました"),
@@ -797,12 +788,15 @@ describe("useStockItems", () => {
         await result.current.handleImageSelect("https://example.com/image.jpg");
       });
 
-      expect(result.current.error).toBe("画像の更新に失敗しました");
+      expect(result.current.mutationError).toBe("画像を変更できませんでした");
+      expect(result.current.error).toBeNull();
+      // 画像選択のダイアログを閉じ、帯が隠れないようにする
+      expect(result.current.imageEditingItem).toBeNull();
     });
   });
 
   describe("handleRenameGroup", () => {
-    it("handleRenameGroup が API エラーで error をセットする", async () => {
+    it("handleRenameGroup が API エラーで mutationError をセットし、error は変えない", async () => {
       vi.mocked(fetchStockItems).mockResolvedValue(mockItems);
       vi.mocked(updateGroupName).mockRejectedValue(
         new Error("グループ名の更新に失敗しました"),
@@ -815,12 +809,15 @@ describe("useStockItems", () => {
         await result.current.handleRenameGroup("group-1", "新しい名前");
       });
 
-      expect(result.current.error).toBe("グループ名の更新に失敗しました");
+      expect(result.current.mutationError).toBe(
+        "グループ名を変更できませんでした",
+      );
+      expect(result.current.error).toBeNull();
     });
   });
 
   describe("handleCreateNewGroup", () => {
-    it("handleCreateNewGroup が API エラーで error をセットする", async () => {
+    it("handleCreateNewGroup が API エラーで mutationError をセットし、error は変えない", async () => {
       vi.mocked(fetchStockItems).mockResolvedValue(mockItems);
       vi.mocked(createGroup).mockRejectedValue(
         new Error("グループの作成に失敗しました"),
@@ -833,7 +830,10 @@ describe("useStockItems", () => {
         await result.current.handleCreateNewGroup("新しいグループ");
       });
 
-      expect(result.current.error).toBe("グループの作成に失敗しました");
+      expect(result.current.mutationError).toBe(
+        "グループを作成できませんでした",
+      );
+      expect(result.current.error).toBeNull();
     });
   });
 
