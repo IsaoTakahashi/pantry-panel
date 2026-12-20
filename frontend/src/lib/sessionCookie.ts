@@ -37,9 +37,9 @@ export function toCookieHeader(cookies: SessionCookie[]): string {
 }
 
 // stock-items-ttfb-reduction Phase 2 (tasks.md 3.1): buildSessionCookies() の
-// 逆変換。middleware が検証・リフレッシュ済みの cookie から、Supabase
-// クライアントを介さずに access_token だけを読み取る（getInitialStockItems.ts
-// から supabase.auth.getSession() 呼び出しを排除するための下位ヘルパー）。
+// 逆変換。サーバー側（getInitialStockItems.ts・serverAuthBootstrap.ts）が、
+// Supabase クライアントを介さずに cookie から access_token だけを読み取る
+// （署名は検証しない。期限切れかもしれない値をそのまま返す）。
 // createChunks/combineChunks は @supabase/ssr の実装をそのまま使い、チャンク
 // 分割・結合アルゴリズムを自前で再実装しない（buildSessionCookies と対称）。
 //

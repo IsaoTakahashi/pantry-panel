@@ -17,9 +17,33 @@ import {
 } from "@/lib/activeGroupCookie";
 import { fetchMyGroups } from "@/lib/authApi";
 import { getSupabaseClient } from "@/lib/supabaseClient";
+import {
+  shouldRefreshAccessToken,
+  slidingRefreshMinIntervalSeconds,
+} from "@/lib/tokenRefresh";
 import type { GroupInfo } from "@/types/group";
 
 const ACTIVE_GROUP_KEY = "pantry-panel:active-group-id";
+
+// requestIdleCallback が無い環境（iOS Safari など）で、描画のあとに回すための
+// 待ち時間。requestIdleCallback がある環境では、最悪でもこの時間で実行する。
+const SLIDING_REFRESH_DELAY_MS = 1000;
+
+// refreshSession() が解決しないまま実行中のフラグが立ち続けないよう、この時間を
+// 過ぎたら実行中の扱いを解除する。
+const SLIDING_REFRESH_STUCK_MS = 30_000;
+
+// 描画を妨げないよう、更新を idle のあとに回す。取り消し関数を返す。
+function scheduleWhenIdle(callback: () => void): () => void {
+  if (typeof window.requestIdleCallback === "function") {
+    const handle = window.requestIdleCallback(callback, {
+      timeout: SLIDING_REFRESH_DELAY_MS * 5,
+    });
+    return () => window.cancelIdleCallback?.(handle);
+  }
+  const handle = setTimeout(callback, SLIDING_REFRESH_DELAY_MS);
+  return () => clearTimeout(handle);
+}
 
 type AuthContextValue = {
   session: Session | null;
@@ -183,6 +207,79 @@ export function AuthProvider({
       sub?.unsubscribe();
     };
   }, [loadGroups]);
+
+  // スライディング更新（sliding-refresh-skip-middleware design.md D5）。
+  // アクセストークンの発行から有効期限の半分以上たっていれば、描画のあとに
+  // 裏で refreshSession() を呼ぶ。毎日開いていれば、期限切れの経路（SSR が
+  // 在庫を取得できない）を通らなくなる。契機は、セッションが確定したとき
+  // （起動時・トークンの差し替え時）と、画面が表示に戻ったとき。セッションが
+  // あるときだけ判定する（一時障害でセッションが null になった場合の再試行は
+  // 再読み込みに任せる）。成功すると onAuthStateChange(TOKEN_REFRESHED) が
+  // 届き、既存の処理がセッションを差し替える。失敗は supabase-js が状態を
+  // 管理し、次の契機で再試行されるので握りつぶす。
+  //
+  // 端末の時計が寿命の半分以上進んでいると、発行直後のトークンも「半分過ぎ」と
+  // 判定され、更新→TOKEN_REFRESHED→更新…とループしうる。そこで、更新が成功した
+  // 時刻（端末の時計）を持ち、そこから最低間隔（寿命の半分、最低 10 分）が経つ
+  // までは再実行しない。失敗は記録しない（次の契機で再試行する）。
+  const slidingRefreshStartedAtRef = useRef<number | null>(null);
+  const slidingRefreshSucceededAtRef = useRef<number | null>(null);
+  const accessToken = session?.access_token;
+  useEffect(() => {
+    if (!accessToken) return;
+    let cancelScheduled: (() => void) | null = null;
+
+    const canRefreshNow = () => {
+      const nowMs = Date.now();
+      const startedAt = slidingRefreshStartedAtRef.current;
+      if (startedAt !== null && nowMs - startedAt < SLIDING_REFRESH_STUCK_MS) {
+        return false;
+      }
+      const succeededAt = slidingRefreshSucceededAtRef.current;
+      if (
+        succeededAt !== null &&
+        nowMs - succeededAt <
+          slidingRefreshMinIntervalSeconds(accessToken) * 1000
+      ) {
+        return false;
+      }
+      return shouldRefreshAccessToken(accessToken, nowMs / 1000);
+    };
+    const refreshIfNeeded = () => {
+      cancelScheduled = null;
+      if (!canRefreshNow()) return;
+      const startedAt = Date.now();
+      slidingRefreshStartedAtRef.current = startedAt;
+      getSupabaseClient()
+        .then((client) => client?.auth.refreshSession())
+        .then((result) => {
+          if (result && !result.error) {
+            slidingRefreshSucceededAtRef.current = Date.now();
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          // 後から始まった更新の実行中フラグを消さない
+          if (slidingRefreshStartedAtRef.current === startedAt) {
+            slidingRefreshStartedAtRef.current = null;
+          }
+        });
+    };
+    const schedule = () => {
+      if (cancelScheduled || !canRefreshNow()) return;
+      cancelScheduled = scheduleWhenIdle(refreshIfNeeded);
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") schedule();
+    };
+
+    schedule();
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      cancelScheduled?.();
+    };
+  }, [accessToken]);
 
   const signInWithGoogle = async (next?: string) => {
     const client = await getSupabaseClient();

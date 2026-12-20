@@ -33,7 +33,7 @@ export const metadata: Metadata = {
 // `cookies()`/`headers()` の読み取りは `<Suspense>` 境界の内側にあるか、
 // セグメントが `instant = false` で明示的に opt out していなければ
 // prerendering 時にビルドが失敗する。
-// `RootLayout` は `getServerAuthBootstrap()`（`headers()`/`cookies()` を読む）を
+// `RootLayout` は `getServerAuthBootstrap()`（`cookies()` を読む）を
 // 直接 await しているため、後者を選ぶ。
 // なぜ [stream]（Suspense + `use()`）ではなく [block] なのか:
 // 本ブランチの設計目標（design.md D2/D3）は「JS実行前の初期HTMLに商品データが

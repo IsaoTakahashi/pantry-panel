@@ -288,28 +288,43 @@ describe("getInitialStockItems", () => {
       expect(mockRedirect).toHaveBeenCalledWith("/auth/clear-session");
     });
 
-    it("401 で exp が過去のとき、null を返し redirect しない", async () => {
-      setupCookies(jwtWithPayload({ exp: nowSec() - 10 }));
-      vi.mocked(fetchStockItems).mockRejectedValue(new HttpError(401));
+    // 読み取り時は期限内で、Go API の呼び出し中に期限が切れた場合。事前判定
+    // （D4）を通ったうえで 401 の分岐に入る唯一の「期限切れ」の経路。
+    it("取得中に期限が切れて 401 が返ったとき、null を返し redirect しない", async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date("2026-01-01T00:00:00Z"));
       const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
-      const { getInitialStockItems } = await import("./getInitialStockItems");
+      try {
+        const exp = Math.floor(Date.now() / 1000) + 10;
+        setupCookies(jwtWithPayload({ exp }));
+        vi.mocked(fetchStockItems).mockImplementation(async () => {
+          vi.setSystemTime(new Date((exp + 1) * 1000));
+          throw new HttpError(401);
+        });
+        const { getInitialStockItems } = await import("./getInitialStockItems");
 
-      const result = await getInitialStockItems();
-
-      expect(result).toBeNull();
-      expect(mockRedirect).not.toHaveBeenCalled();
-      expect(logSpy).toHaveBeenCalledWith(
-        expect.stringContaining("401 with expired token, returning null"),
-      );
-      logSpy.mockRestore();
+        expect(await getInitialStockItems()).toBeNull();
+        expect(fetchStockItems).toHaveBeenCalledTimes(1);
+        expect(mockRedirect).not.toHaveBeenCalled();
+        expect(logSpy).toHaveBeenCalledWith(
+          expect.stringContaining("401 with expired token, returning null"),
+        );
+      } finally {
+        logSpy.mockRestore();
+        vi.useRealTimers();
+      }
     });
 
-    it("401 で exp が現在時刻ちょうどのとき、期限切れ側として null を返す", async () => {
+    it("取得中に exp ちょうどの時刻になって 401 が返ったとき、期限切れ側として null を返す", async () => {
       vi.useFakeTimers();
       vi.setSystemTime(new Date("2026-01-01T00:00:00Z"));
       try {
-        setupCookies(jwtWithPayload({ exp: Math.floor(Date.now() / 1000) }));
-        vi.mocked(fetchStockItems).mockRejectedValue(new HttpError(401));
+        const exp = Math.floor(Date.now() / 1000) + 10;
+        setupCookies(jwtWithPayload({ exp }));
+        vi.mocked(fetchStockItems).mockImplementation(async () => {
+          vi.setSystemTime(new Date(exp * 1000));
+          throw new HttpError(401);
+        });
         const { getInitialStockItems } = await import("./getInitialStockItems");
 
         expect(await getInitialStockItems()).toBeNull();
@@ -317,6 +332,64 @@ describe("getInitialStockItems", () => {
       } finally {
         vi.useRealTimers();
       }
+    });
+  });
+
+  // D4: 期限切れのトークンでは Go API を呼ばない（無駄な 401 の往復を省く）。
+  describe("期限切れのトークンでは Go API を呼ばない", () => {
+    it("exp が過去のとき、fetchStockItems を呼ばずに null を返し、redirect しない", async () => {
+      setupCookies(jwtWithPayload({ exp: nowSec() - 10 }));
+      const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+      const { getInitialStockItems } = await import("./getInitialStockItems");
+
+      expect(await getInitialStockItems()).toBeNull();
+      expect(fetchStockItems).not.toHaveBeenCalled();
+      expect(mockRedirect).not.toHaveBeenCalled();
+      logSpy.mockRestore();
+    });
+
+    it("exp が現在時刻ちょうどのとき、期限切れ側として fetchStockItems を呼ばない", async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date("2026-01-01T00:00:00Z"));
+      try {
+        setupCookies(jwtWithPayload({ exp: Math.floor(Date.now() / 1000) }));
+        const { getInitialStockItems } = await import("./getInitialStockItems");
+
+        expect(await getInitialStockItems()).toBeNull();
+        expect(fetchStockItems).not.toHaveBeenCalled();
+        expect(mockRedirect).not.toHaveBeenCalled();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("取得しなかったことをログに残し、fetchStockItems の所要時間ログは出さない", async () => {
+      setupCookies(jwtWithPayload({ exp: nowSec() - 10 }));
+      const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+      const { getInitialStockItems } = await import("./getInitialStockItems");
+
+      await getInitialStockItems();
+
+      expect(logSpy).toHaveBeenCalledWith(
+        expect.stringMatching(/readAccessTokenFromCookies.*dur=\d+(\.\d+)?/),
+      );
+      const skipLogs = logSpy.mock.calls.filter(([m]) =>
+        String(m).includes("skipping fetch, access token expired"),
+      );
+      expect(skipLogs).toHaveLength(1);
+      expect(logSpy).not.toHaveBeenCalledWith(
+        expect.stringMatching(/fetchStockItems.*dur=/),
+      );
+      logSpy.mockRestore();
+    });
+
+    it("exp が読めないトークンは今までどおり fetchStockItems を呼ぶ", async () => {
+      setupCookies(jwtWithPayload({ sub: "u" }));
+      vi.mocked(fetchStockItems).mockResolvedValue([]);
+      const { getInitialStockItems } = await import("./getInitialStockItems");
+
+      expect(await getInitialStockItems()).toEqual([]);
+      expect(fetchStockItems).toHaveBeenCalledTimes(1);
     });
   });
 
