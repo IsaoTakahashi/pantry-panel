@@ -24,7 +24,7 @@ auth-js 2.120.0 の `getSession()` は、保存したセッションの期限が
 代替案: `onAuthStateChange` の event だけで判定する。`INITIAL_SESSION` の null はエラーを運ばないので、圏外かどうかが分からない。
 
 ### D2. 未確認の間は `INITIAL_SESSION` の null で状態を消さない
-`onAuthStateChange` の null 分岐で、event が `INITIAL_SESSION` かつ未確認なら何もしない（`getSession` と `INITIAL_SESSION` の到着順に依存しないよう、未確認の判定は ref でも持つ）。`SIGNED_OUT` は今までどおり全部消し、未確認も解く。
+`onAuthStateChange` の null 分岐で、event が `INITIAL_SESSION` なら（未確認かどうかに関わらず）何もしない。auth-js 2.120.0 では `INITIAL_SESSION` が起動時の `getSession()` の結果より先に届くことを確かめた。null の扱い（セッションなし / 未確認）は `getSession()` が決める（`setSession(null)`・`setLoading(false)`、再試行可能なエラーなら未確認）。ここで消すと、両者の間に描画が入ったとき「ログインが必要です」が一瞬出る。`SIGNED_OUT` は今までどおり全部消し、未確認も解く。
 
 ### D3. AuthGuard は未確認かつ推測グループがあれば中身を出す
 `(session || (initialAuthenticated && loading) || sessionUnconfirmed) && (group || initialGroupId)` で中身を出す。`/no-group` への移動は `session && !group` のときだけなので、未確認（session なし）では起きない。「ログインが必要です」は `!loading && !session` で、かつ「未確認で推測グループがある」ではないときに出す（未確認でも推測グループがなければ、何も描かない画面にせずログインが必要な表示にする。保存済みの一覧も推測グループがなければ出せないため）。
@@ -43,3 +43,4 @@ auth-js 2.120.0 の `getSession()` は、保存したセッションの期限が
 
 - [未確認の間に書き込むと、圏外なら失敗、電波が弱いだけなら 401 になる] → 今回は扱わない（#379）。ページの error になる点も #379 の対象
 - [保存したセッションが実は失効していても、圏外の間は一覧を出す] → 保存済みの一覧は同じ端末・同じユーザーが前に見たもので、サインアウトやユーザー交代では消している（#360）。通信が戻れば拒否されてログインが必要な表示になる
+- [`online` 直後は auth-js の更新失敗後の 60 秒のクールダウンで、やり直しが offline を返すことがある] → 自動更新のタイマーが約 60 秒以内に成功し、`TOKEN_REFRESHED` で通常の状態に戻る

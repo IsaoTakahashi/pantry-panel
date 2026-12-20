@@ -116,7 +116,7 @@ export function AuthProvider({
   const [loading, setLoading] = useState(true);
   const [groupsUnconfirmed, setGroupsUnconfirmed] = useState(false);
   const [sessionUnconfirmed, setSessionUnconfirmed] = useState(false);
-  // getSession と INITIAL_SESSION の到着順に依存しないよう、未確認の判定は ref でも持つ。
+  // 非同期の更新やり直し・acceptSession が、再描画を待たず最新の未確認を読むために ref でも持つ。
   const sessionUnconfirmedRef = useRef(false);
   // 最新の initialGroupId を loadGroups から読む（依存配列に入れて再取得を誘発しない）。
   const initialGroupIdRef = useRef(initialGroupId);
@@ -268,11 +268,12 @@ export function AuthProvider({
           // 倒れ、AuthGuard が起動時の group 取得待ち中に誤って /no-group へ飛ばす。
           acceptSession(s);
         } else {
-          // 未確認の間の INITIAL_SESSION(null) は「保存したセッションが読めない」
-          // だけなので、状態を消さない。SIGNED_OUT は全部消し、未確認も解く。
-          if (event === "INITIAL_SESSION" && sessionUnconfirmedRef.current) {
-            return;
-          }
+          // INITIAL_SESSION(null) は起動時の getSession() の結果より先に届く
+          // （auth-js 2.120.0 で確認）。null の扱い（セッションなし / 未確認）は
+          // getSession() の結果が決めるので、ここでは何もしない。消してしまうと、
+          // 両者の間に描画が入ったとき「ログインが必要です」が一瞬出る。
+          // SIGNED_OUT は全部消し、未確認も解く。
+          if (event === "INITIAL_SESSION") return;
           sessionUnconfirmedRef.current = false;
           setSessionUnconfirmed(false);
           setSession(null);

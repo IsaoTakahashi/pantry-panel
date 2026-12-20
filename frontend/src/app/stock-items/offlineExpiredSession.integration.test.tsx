@@ -181,10 +181,68 @@ describe("期限切れのトークンで圏外から開いたとき（AuthProvid
     expect(fetchStockItems).not.toHaveBeenCalled();
   });
 
-  it("INITIAL_SESSION(null) が getSession の解決より先に届いても、保存済みの一覧を出す", async () => {
-    await launchOfflineWithExpiredToken("initial-session-first");
+  it("INITIAL_SESSION(null) が getSession の解決より先に届いても、途中でログインが必要な表示を出さず、保存済みの一覧を出す", async () => {
+    let resolveGetSession: (v: unknown) => void = () => {};
+    mockGetSession.mockReturnValue(
+      new Promise((resolve) => {
+        resolveGetSession = resolve;
+      }),
+    );
+    renderSavedPage();
+    await waitFor(() => {
+      expect(mockGetSession).toHaveBeenCalled();
+      expect(authCallback).not.toBeNull();
+    });
+
+    act(() => emitAuth("INITIAL_SESSION", null));
+    await flush();
+    // getSession の結果が出る前の途中状態
+    expect(screen.queryByText(LOGIN_REQUIRED)).not.toBeInTheDocument();
+
+    await act(async () => {
+      resolveGetSession({
+        data: { session: null },
+        error: new AuthRetryableFetchError("Failed to fetch", 0),
+      });
+    });
+    await flush();
 
     expectSavedListShown();
+  });
+
+  it("未確認の間に SIGNED_OUT が届いたら、ログインが必要な表示になる", async () => {
+    await launchOfflineWithExpiredToken();
+    expectSavedListShown();
+
+    act(() => emitAuth("SIGNED_OUT", null));
+    await flush();
+
+    expect(screen.getByText(LOGIN_REQUIRED)).toBeInTheDocument();
+    expect(screen.queryByText("醤油")).not.toBeInTheDocument();
+  });
+
+  it("更新が通ったのに TOKEN_REFRESHED が届かないときは、保存されたセッションを読み直して通常の一覧に戻る", async () => {
+    vi.mocked(refreshAccessToken).mockResolvedValue({
+      kind: "refreshed",
+      token: refreshedSession.access_token,
+    });
+    await launchOfflineWithExpiredToken();
+    mockGetSession.mockResolvedValue({
+      data: { session: refreshedSession },
+      error: null,
+    });
+
+    act(() => {
+      window.dispatchEvent(new Event("online"));
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText("味噌")).toBeInTheDocument();
+    });
+    expect(fetchMyGroups).toHaveBeenCalledWith(refreshedSession.access_token);
+    expect(staleBadge()).toBeNull();
+    expect(screen.queryByText(LOGIN_REQUIRED)).not.toBeInTheDocument();
+    expect(mockPush).not.toHaveBeenCalled();
   });
 
   it.each([

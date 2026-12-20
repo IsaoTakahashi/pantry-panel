@@ -57,6 +57,17 @@ describe("AuthGuard", () => {
       vi.stubEnv("NEXT_PUBLIC_SUPABASE_ANON_KEY", "anon-key");
     });
 
+    it("sessionUnconfirmed で initialGroupId も無いとき、空白にせずログインが必要な表示を出す", () => {
+      setup({ sessionUnconfirmed: true, loading: false });
+      render(
+        <AuthGuard>
+          <span>content</span>
+        </AuthGuard>,
+      );
+      expect(screen.queryByText("content")).not.toBeInTheDocument();
+      expect(screen.getByText(/ログインが必要です/)).toBeInTheDocument();
+    });
+
     it("session はあるが group も initialGroupId も無く loading=true のとき children を表示しない", () => {
       setup({
         session: { access_token: "tok" } as never,
