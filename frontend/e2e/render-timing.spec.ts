@@ -20,6 +20,11 @@ type Payload = {
 
 test.describe("初回表示時間の計測", () => {
   test("/stock-items を開くと、計測値が 1 回だけ送られる", async ({ page }) => {
+    // 自動操作のブラウザは実ユーザーの分布を汚さないよう計測を送らない（#368）。
+    // ここでは計測の挙動そのものを検証するので、通常のブラウザに見せかける。
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, "webdriver", { get: () => false });
+    });
     const bodies: Payload[] = [];
     page.on("request", (req) => {
       if (

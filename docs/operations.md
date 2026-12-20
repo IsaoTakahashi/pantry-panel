@@ -84,7 +84,7 @@ ORDER BY device_class, is_standalone, sw_controlled;
 
 - `fcp_*` は「アクセスから最初の描画まで」。在庫は SSR で初期 HTML に入っているので、在庫が見えた瞬間にほぼ一致する。ただしヘッダーなど在庫以外の描画も拾うため、絶対値より **同じ定義での前後比較**に使う
 - `ttfb_*`（`response_start_ms`）は、サーバーの応答が届き始めるまで。`fcp - ttfb` が大きければクライアント側（JS・CSS・描画）が遅い
-- **CI の E2E（本番の Supabase に向けて `/stock-items` を開くもの）の行が混ざる**（匿名のため列では区別できない）。ヘッドレスの Chromium は速いので、desktop の集計は実態より速く歪む。当面は `device_class = 'mobile'` の行だけで基準値を取る。根本対応は #368
+- 自動操作されたブラウザ（`navigator.webdriver` が true。CI の E2E など）は送信しない（#368）。この対応より前（〜2026-12-20）に入った CI 由来の行は消えないので、基準値は `device_class = 'mobile'` で取るか、`created_at` で期間を絞る
 - `response_start_ms` が 0 のロード（Service Worker の応答、bfcache 復元など）は送られず、集計に入らない。そのため `sw_controlled = true` の件数は実際より少なくなりやすい
 - 件数が少ないうちは p75 が不安定。目安として 1 グループあたり数十件以上たまってから比べる
 - 計測の定義（起点・終点・送信条件）は `openspec/specs/render-timing-rum/spec.md` を参照
