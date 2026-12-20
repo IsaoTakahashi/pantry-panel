@@ -27,11 +27,12 @@ auth-js 2.120.0 の `getSession()` は、保存したセッションの期限が
 `onAuthStateChange` の null 分岐で、event が `INITIAL_SESSION` かつ未確認なら何もしない（`getSession` と `INITIAL_SESSION` の到着順に依存しないよう、未確認の判定は ref でも持つ）。`SIGNED_OUT` は今までどおり全部消し、未確認も解く。
 
 ### D3. AuthGuard は未確認かつ推測グループがあれば中身を出す
-`(session || (initialAuthenticated && loading) || sessionUnconfirmed) && (group || initialGroupId)` で中身を出す。`/no-group` への移動は `session && !group` のときだけなので、未確認（session なし）では起きない。「ログインが必要です」は `!loading && !session && !sessionUnconfirmed` のときだけ出す。
+`(session || (initialAuthenticated && loading) || sessionUnconfirmed) && (group || initialGroupId)` で中身を出す。`/no-group` への移動は `session && !group` のときだけなので、未確認（session なし）では起きない。「ログインが必要です」は `!loading && !session` で、かつ「未確認で推測グループがある」ではないときに出す（未確認でも推測グループがなければ、何も描かない画面にせずログインが必要な表示にする。保存済みの一覧も推測グループがなければ出せないため）。
 
 ### D4. 更新のやり直し
 未確認の間だけ `online` と `visibilitychange`（visible）を購読し、`refreshAccessToken()` を呼ぶ。同時に 2 本走らせない（進行中フラグ）。
-- `refreshed`: 何もしない。auth-js が `TOKEN_REFRESHED` を出し、既存の分岐で `setSession` と `loadGroups` が走る。D1 で未確認を解く
+- `refreshed`: 通常は auth-js が `TOKEN_REFRESHED` を出し、既存の分岐で `setSession` と `loadGroups` が走る。別のタブが先に更新していた場合など、このタブで `TOKEN_REFRESHED` が来ないこともあるので、`refreshed` のあとにセッションがまだ入っていなければ `getSession()` を読み直して反映する
+- 未確認からセッションが入るとき（`TOKEN_REFRESHED` / `SIGNED_IN` / 読み直し）は、`loading` を true に戻してから未確認を解き、`loadGroups` が所属を反映したところで `loading` を解く。未確認の間は `loading=false` なので、そのままだと所属の取得が終わる前に `session && !group` になり、AuthGuard が `/no-group` へ移してしまう（テスト設計で、最小実装を当てて確かめた）
 - `denied`: 未確認を解く（session は null のまま）。AuthGuard がログインが必要な表示を出す
 - `offline`: そのまま待つ
 
