@@ -189,16 +189,24 @@ export function useStockItems(
 
   // 変更の成功を手元の一覧に反映する。取得と同じ通し番号に乗せるので、書き換え
   // より前に始めた取得の応答は applyFetched で捨てられる（Issue #371, D2）。
+  // 進行中の取得があったときは、その取得が運んだ他の端末の変更を失わないよう、
+  // 書き換えのあとに取り直す。
   const applyLocal = useCallback(
     (
       groupId: string | undefined,
       update: (prev: StockItem[]) => StockItem[],
     ) => {
       if (groupId !== effectiveGroupIdRef.current) return;
+      const pending = latestFetchRef.current > lastAppliedRef.current;
       lastAppliedRef.current = ++latestFetchRef.current;
       setItems((prev) => update(prev));
+      if (!pending || !groupId) return;
+      const fetchId = ++latestFetchRef.current;
+      fetchStockItems(accessTokenRef.current, groupId)
+        .then((data) => applyFetched(fetchId, groupId, data))
+        .catch(() => {});
     },
-    [],
+    [applyFetched],
   );
 
   const onAccessDeniedRef = useRef(onAccessDenied);
@@ -464,16 +472,24 @@ export function useStockItems(
       accessToken,
       effectiveGroupId,
     );
-    await applyMutation((prev) => addStockItem(prev, created));
+    // 画像の更新を先に済ませてから一度だけ反映する。古い表示中の取り直しが
+    // 失敗しても、画像の更新は飛ばさない。
+    let final = created;
+    let imageError: unknown;
     if (imageUrl) {
-      const updated = await updateStockItem(
-        created.id,
-        { imageUrl },
-        accessToken,
-        effectiveGroupId,
-      );
-      await applyMutation((prev) => replaceStockItem(prev, updated));
+      try {
+        final = await updateStockItem(
+          created.id,
+          { imageUrl },
+          accessToken,
+          effectiveGroupId,
+        );
+      } catch (err) {
+        imageError = err;
+      }
     }
+    await applyMutation((prev) => addStockItem(prev, final));
+    if (imageError !== undefined) throw imageError;
   };
 
   const handleSave = async (name: string, category: string): Promise<void> => {
