@@ -200,7 +200,7 @@ describe("StockItemsClient", () => {
     vi.mocked(fetchStockItems)
       .mockResolvedValueOnce(mockItems)
       .mockResolvedValueOnce(updatedItems);
-    vi.mocked(updateStockItem).mockResolvedValue(updatedItems[1]);
+    vi.mocked(updateStockItem).mockResolvedValue(updatedItems[0]);
 
     const user = userEvent.setup();
     render(<StockItemsClient initialItems={null} renderedAt={Date.now()} />);
