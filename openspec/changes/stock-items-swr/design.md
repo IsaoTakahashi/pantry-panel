@@ -70,7 +70,7 @@ Serwist 標準の `StaleWhileRevalidate` を使う。navigation preload の応�
 
 - 成功: 一覧を置き換え、`isStale` を false にする
 - `HttpError` の 401: Supabase のセッションを 1 回更新し、新しいトークンで 1 回だけ取り直す。通れば一覧を置き換えて印を消す。更新を拒否された、または取り直しも 401 なら `pantry-stock-items-page` を消してサインアウト（ログイン画面へ）する。更新が通信エラー（`AuthRetryableFetchError`）で失敗したときは圏外と同じ扱いで、一覧と印を残し、消去もサインアウトもしない（`refreshAccessToken` は `refreshed` / `offline` / `denied` を返して区別する）。別タブなどが先にリフレッシュトークンを回転させて更新が破棄された（`AuthRefreshDiscardedError`）ときは拒否ではない。保存されたセッションを読み直し、トークンがあれば `refreshed`、無ければ `denied` とする
-- `HttpError` の 403: `pantry-stock-items-page` を消すだけで画面は移さない。推測 groupId の 403 が `/api/groups/me` の確定より先に届くことがあり、ここで `/no-group` へ移すと所属の残るユーザーを誤って移してしまう。所属がゼロなら AuthGuard が `/no-group` へ移し、所属が残れば effectiveGroupId が変わって通常の取得になる
+- `HttpError` の 403: `pantry-stock-items-page` を消し、印も消す。画面は移さず、所属を取り直す（`refreshGroup`）。推測 groupId の 403 が `/api/groups/me` の確定より先に届くことがあり、ここで `/no-group` へ移すと所属の残るユーザーを誤って移してしまう。取り直した結果、所属がゼロなら AuthGuard が `/no-group` へ移し、所属が残れば effectiveGroupId が変わって通常の取得になる。保存済みの一覧がない未確定の推測取得の 403 も同じく所属を取り直す（D9）。401 でサインアウトするときも印は消す
 - それ以外（ネットワーク失敗など）: 一覧と印をそのまま残し、ページ全体のエラーに切り替えない。印が残ったまま通信が戻ったときのため、古い一覧を表示している間だけ `online` と画面復帰（`visibilitychange` が visible）で最新を取り直す（進行中なら重ねず、結果の扱いはこの D5 と同じ）。印が消えたらリスナーは外す
 
 古い一覧は、最初に受け取ったときの groupId に結びつく。`effectiveGroupId` がそれと変わったら、古い一覧と印を捨てて通常の取得（Loading）にする（推測 groupId が 403 になり別のグループに確定する場合も同じ）。この切り替えは effect の中で行うため、グループが変わった直後の描画で旧グループの一覧が 1 フレーム描かれないよう、hook は描画時に「古い一覧を表示中で `effectiveGroupId` が古い一覧のグループと違う」なら空の一覧・印なし・Loading を返す。`accessToken` だけが変わったときは古い表示を続ける。
@@ -108,9 +108,9 @@ Serwist 標準の `StaleWhileRevalidate` を使う。navigation preload の応�
 
 `fetchMyGroups` の失敗（圏外などの例外。403/404 は `authApi` が `[]` を返すので別）を、これまでは `[]`（所属なし）と同じに扱っていた。すると保存済み HTML を圏外で開いたとき `group` が null になり、AuthGuard が `/no-group` への遷移を繰り返し、古さの印も出ない。
 
-推測グループ（`initialGroupId`、cookie / localStorage 由来）があるときに限り、失敗を `AuthContext` の `groupsUnconfirmed=true` として持つ。`applyGroups` は呼ばない（`group` は null のまま、`initialGroupId` も保つ）。AuthGuard は `groupsUnconfirmed && initialGroupId` の間は `/no-group` へ移さない。`group` が null のままなので `isGroupConfirmed=false` が保たれ、書き込み UI のガードは壊れない。推測グループが無いときは従来どおり所属なしとして扱う（表示する画面が無く空白になるため）。`online` イベントで同じトークンのまま所属を取り直し、結果で確定する（所属なしなら `/no-group`）。本当に所属が無くなっていれば在庫取得が 403 になり、D3 / D5 の仕組みで保存済み一覧が消える。
+推測グループ（`initialGroupId`、cookie / localStorage 由来）があるときに限り、失敗を `AuthContext` の `groupsUnconfirmed=true` として持つ。`applyGroups` は呼ばない（`group` は null のまま、`initialGroupId` も保つ）。AuthGuard は `groupsUnconfirmed && initialGroupId` の間は `/no-group` へ移さない。`group` は null のままだが、書き込みは止めない。書き込みは推測グループ（`effectiveGroupId`）へ送られ、可否はバックエンドの所属確認で決まる（#182 以降の既存挙動。圏外の表示中に操作を止めるのは目的に反する）。推測グループが無いとき（空文字を含む。AuthGuard と同じ真偽値判定）は従来どおり所属なしとして扱う（表示する画面が無く空白になるため）。未確定の間は、`online` イベントと画面復帰（`visibilitychange` が visible）で同じトークンのまま所属を取り直し、結果で確定する（所属なしなら `/no-group`）。未確定の間に在庫取得が 403 で拒否されたときも、D5 の経路で所属を取り直す。取得は呼び出しごとの連番で順序を守り、古い応答（古いトークンの失敗など）は捨てる。確定後に未確定へ戻らず、サインアウトでも実行中の取得を無効にする。確定した所属に推測グループが含まれないときは、脱退済みのグループの一覧を次回起動で出さないよう保存済みの一覧を消す（D3 の破棄に加える）。本当に所属が無くなっていれば在庫取得が 403 になり、D3 / D5 の仕組みで保存済み一覧が消える。
 
-代替案: 推測グループから合成した `group` を置く。名前・ロールが無く、未確定のまま書き込みが通ってしまうので採らない。
+代替案: 推測グループから合成した `group` を置く。名前・ロールが無く、未確定が「確定済み」に見えて、所属の取り直しが起きなくなるので採らない。
 
 ## Risks / Trade-offs
 
