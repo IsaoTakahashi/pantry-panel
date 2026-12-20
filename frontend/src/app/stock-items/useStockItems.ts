@@ -494,18 +494,15 @@ export function useStockItems(
 
   const handleSave = async (name: string, category: string): Promise<void> => {
     if (!editingItem) return;
-    try {
-      const updated = await updateStockItem(
-        editingItem.id,
-        { name, category },
-        accessToken,
-        effectiveGroupId,
-      );
-      await applyMutation((prev) => replaceStockItem(prev, updated));
-      setError(null);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "操作に失敗しました");
-    }
+    // 失敗は投げ直し、モーダル側で表示する（ページの error には入れない）。
+    const updated = await updateStockItem(
+      editingItem.id,
+      { name, category },
+      accessToken,
+      effectiveGroupId,
+    );
+    await applyMutation((prev) => replaceStockItem(prev, updated));
+    setError(null);
   };
 
   const handleToggleWantToBuy = async (item: StockItem): Promise<void> => {

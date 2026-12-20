@@ -5,8 +5,8 @@
 
 ## 2. 実装
 
-- [ ] 2.1 `handleSave` を D1 のとおり変え、`handleSave` の呼び出しが `EditItemModal` だけであることを確かめる。新しいテストと既存テストが通ることを確認する
-- [ ] 2.2 `npm test`・`npx tsc --noEmit`・`npm run lint`・`npm run build` が通ることを確認する
+- [x] 2.1 `handleSave` を D1 のとおり変え、`handleSave` の呼び出しが `EditItemModal` だけであることを確かめる。新しいテストと既存テストが通ることを確認する
+- [x] 2.2 `npm test`・`npx tsc --noEmit`・`npm run lint`・`npm run build` が通ることを確認する
 
 ## 3. 確認
 
