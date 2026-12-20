@@ -46,14 +46,17 @@ function deferred<T>() {
 
 function renderStale(
   onAccessDenied = vi.fn(),
-  initial: { groupId: string } = { groupId: "group-x" },
+  initial: { groupId: string; token: string } = {
+    groupId: "group-x",
+    token: "token-1",
+  },
 ) {
   const renderedAt = Date.now() - FIVE_MINUTES;
   return {
     onAccessDenied,
     ...renderHook(
-      ({ groupId }) =>
-        useStockItems("token-1", groupId, vi.fn(), true, savedItems, {
+      ({ groupId, token }) =>
+        useStockItems(token, groupId, vi.fn(), true, savedItems, {
           renderedAt,
           onAccessDenied,
         }),
@@ -145,7 +148,7 @@ describe("拒否された最新の取得: 403", () => {
     expect(refreshAccessToken).not.toHaveBeenCalled();
 
     vi.mocked(fetchStockItems).mockResolvedValueOnce(latestItems);
-    rerender({ groupId: "group-y" });
+    rerender({ groupId: "group-y", token: "token-1" });
 
     await waitFor(() => expect(result.current.items).toEqual(latestItems));
     expect(fetchStockItems).toHaveBeenLastCalledWith("token-1", "group-y");
@@ -159,7 +162,10 @@ describe("拒否された最新の取得: 401", () => {
     vi.mocked(fetchStockItems)
       .mockRejectedValueOnce(new HttpError(401))
       .mockResolvedValueOnce(latestItems);
-    vi.mocked(refreshAccessToken).mockResolvedValue("token-2");
+    vi.mocked(refreshAccessToken).mockResolvedValue({
+      kind: "refreshed",
+      token: "token-2",
+    });
     const { result, onAccessDenied } = renderStale();
 
     await waitFor(() => expect(result.current.items).toEqual(latestItems));
@@ -174,7 +180,10 @@ describe("拒否された最新の取得: 401", () => {
 
   it("更新後も 401 なら、保存済みの一覧を消して onAccessDenied(401) を呼ぶ。取り直しは 1 回だけ", async () => {
     vi.mocked(fetchStockItems).mockRejectedValue(new HttpError(401));
-    vi.mocked(refreshAccessToken).mockResolvedValue("token-2");
+    vi.mocked(refreshAccessToken).mockResolvedValue({
+      kind: "refreshed",
+      token: "token-2",
+    });
     const { onAccessDenied } = renderStale();
 
     await waitFor(() => expect(onAccessDenied).toHaveBeenCalledWith(401));
@@ -186,7 +195,7 @@ describe("拒否された最新の取得: 401", () => {
 
   it("トークンを更新できなければ、取り直さずに保存済みの一覧を消して onAccessDenied(401) を呼ぶ", async () => {
     vi.mocked(fetchStockItems).mockRejectedValue(new HttpError(401));
-    vi.mocked(refreshAccessToken).mockResolvedValue(null);
+    vi.mocked(refreshAccessToken).mockResolvedValue({ kind: "denied" });
     const { onAccessDenied } = renderStale();
 
     await waitFor(() => expect(onAccessDenied).toHaveBeenCalledWith(401));
@@ -199,7 +208,10 @@ describe("拒否された最新の取得: 401", () => {
     vi.mocked(fetchStockItems)
       .mockRejectedValueOnce(new HttpError(401))
       .mockRejectedValueOnce(new TypeError("Failed to fetch"));
-    vi.mocked(refreshAccessToken).mockResolvedValue("token-2");
+    vi.mocked(refreshAccessToken).mockResolvedValue({
+      kind: "refreshed",
+      token: "token-2",
+    });
     const { result, onAccessDenied } = renderStale();
 
     await waitFor(() => expect(fetchStockItems).toHaveBeenCalledTimes(2));
@@ -212,8 +224,45 @@ describe("拒否された最新の取得: 401", () => {
   });
 });
 
+describe("拒否された最新の取得: 401 で更新が圏外のとき", () => {
+  it("一覧と印を残し、消去もサインアウトもしない。取り直しもしない", async () => {
+    vi.mocked(fetchStockItems).mockRejectedValue(new HttpError(401));
+    vi.mocked(refreshAccessToken).mockResolvedValue({ kind: "offline" });
+    const { result, onAccessDenied } = renderStale();
+
+    await waitFor(() => expect(refreshAccessToken).toHaveBeenCalledTimes(1));
+    await act(async () => {});
+
+    expect(fetchStockItems).toHaveBeenCalledTimes(1);
+    expect(result.current.items).toEqual(savedItems);
+    expect(result.current.staleAgeMs).not.toBeNull();
+    expect(onAccessDenied).not.toHaveBeenCalled();
+    expect(clearStockItemsPageCache).not.toHaveBeenCalled();
+  });
+});
+
 describe("古い一覧の表示中に取得の条件が変わったとき", () => {
-  it("グループが変わっても Loading にならず、取得が失敗してもページのエラーにならない", async () => {
+  it("グループが変わると Loading になり、旧グループの一覧は出ない", async () => {
+    const first = deferred<StockItem[]>();
+    const second = deferred<StockItem[]>();
+    vi.mocked(fetchStockItems)
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise);
+    const { result, rerender } = renderStale();
+    await waitFor(() => expect(fetchStockItems).toHaveBeenCalledTimes(1));
+
+    rerender({ groupId: "group-y", token: "token-1" });
+
+    await waitFor(() => expect(result.current.loading).toBe(true));
+    expect(result.current.items).toEqual([]);
+    expect(result.current.staleAgeMs).toBeNull();
+
+    await act(async () => second.resolve(latestItems));
+    expect(result.current.items).toEqual(latestItems);
+    expect(result.current.loading).toBe(false);
+  });
+
+  it("トークンだけが変わったときは Loading にならず、旧一覧と印が残り、失敗してもページのエラーにならない", async () => {
     const first = deferred<StockItem[]>();
     vi.mocked(fetchStockItems).mockReturnValueOnce(first.promise);
     const { result, rerender } = renderStale();
@@ -222,7 +271,7 @@ describe("古い一覧の表示中に取得の条件が変わったとき", () =
     vi.mocked(fetchStockItems).mockRejectedValueOnce(
       new TypeError("Failed to fetch"),
     );
-    rerender({ groupId: "group-y" });
+    rerender({ groupId: "group-x", token: "token-2" });
     expect(result.current.loading).toBe(false);
 
     await waitFor(() => expect(fetchStockItems).toHaveBeenCalledTimes(2));
@@ -231,5 +280,47 @@ describe("古い一覧の表示中に取得の条件が変わったとき", () =
     expect(result.current.loading).toBe(false);
     expect(result.current.error).toBeNull();
     expect(result.current.items).toEqual(savedItems);
+    expect(result.current.staleAgeMs).not.toBeNull();
+  });
+
+  it("トークン更新中にグループが変わったら、更新後の取り直しの結果は前のグループのものとして捨てる", async () => {
+    const xRetry = deferred<StockItem[]>();
+    const refresh = deferred<{ kind: "refreshed"; token: string }>();
+    vi.mocked(fetchStockItems)
+      .mockRejectedValueOnce(new HttpError(401))
+      .mockResolvedValueOnce(latestItems)
+      .mockReturnValueOnce(xRetry.promise);
+    vi.mocked(refreshAccessToken).mockReturnValue(refresh.promise);
+    const { result, rerender } = renderStale();
+    await waitFor(() => expect(refreshAccessToken).toHaveBeenCalledTimes(1));
+
+    rerender({ groupId: "group-y", token: "token-1" });
+    await waitFor(() => expect(result.current.items).toEqual(latestItems));
+
+    await act(async () =>
+      refresh.resolve({ kind: "refreshed", token: "token-2" }),
+    );
+    await act(async () => xRetry.resolve(savedItems));
+
+    expect(result.current.items).toEqual(latestItems);
+  });
+
+  it("グループ切り替え前に始まった Realtime の再取得が切り替え後に届いても、前のグループの一覧は反映しない", async () => {
+    const xRefetch = deferred<StockItem[]>();
+    vi.mocked(fetchStockItems)
+      .mockResolvedValueOnce(savedItems)
+      .mockReturnValueOnce(xRefetch.promise)
+      .mockResolvedValueOnce(latestItems);
+    const onChange = captureRealtimeCallback();
+    const { result, rerender } = renderStale();
+    await waitFor(() => expect(fetchStockItems).toHaveBeenCalledTimes(1));
+    act(() => onChange()?.());
+
+    rerender({ groupId: "group-y", token: "token-1" });
+    await waitFor(() => expect(result.current.items).toEqual(latestItems));
+
+    await act(async () => xRefetch.resolve(savedItems));
+
+    expect(result.current.items).toEqual(latestItems);
   });
 });

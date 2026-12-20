@@ -153,6 +153,8 @@ export function useStockItems(
   // 表示している間（最新を反映するまで）true。取得の種類ではなくこの状態で、
   // Loading にするか・失敗をページのエラーにするかを決める。
   const staleActiveRef = useRef(false);
+  // 古い一覧が属するグループ。取得 effect が初回に一覧を受け取った時点の値。
+  const snapshotGroupIdRef = useRef<string | undefined>(undefined);
   useEffect(() => {
     const now = Date.now();
     const stale =
@@ -170,36 +172,51 @@ export function useStockItems(
   const latestFetchRef = useRef(0);
   const lastAppliedRef = useRef(0);
 
-  const applyFetched = useCallback((fetchId: number, data: StockItem[]) => {
-    if (fetchId < lastAppliedRef.current) return;
-    lastAppliedRef.current = fetchId;
-    staleActiveRef.current = false;
-    setItems(data);
-    setStaleAgeMs(null);
-  }, []);
+  // 取得中にグループが切り替わると、前のグループの結果が後から届く。取得時の
+  // groupId が今のグループと違う結果は、成功も失敗も捨てる。
+  const effectiveGroupIdRef = useRef(effectiveGroupId);
+  effectiveGroupIdRef.current = effectiveGroupId;
+
+  const applyFetched = useCallback(
+    (fetchId: number, groupId: string | undefined, data: StockItem[]) => {
+      if (groupId !== effectiveGroupIdRef.current) return;
+      if (fetchId < lastAppliedRef.current) return;
+      lastAppliedRef.current = fetchId;
+      staleActiveRef.current = false;
+      setItems(data);
+      setStaleAgeMs(null);
+    },
+    [],
+  );
 
   const onAccessDeniedRef = useRef(onAccessDenied);
   onAccessDeniedRef.current = onAccessDenied;
 
   // 古い一覧を表示中の取得が失敗したときの扱い。認証・所属の拒否でなければ
   // （圏外など）一覧と印を残し、ページ全体のエラーにしない。401 はトークンを
-  // 1 回更新して取り直し、通れば反映する。更新できない・更新後も 401・403 なら
-  // 保存済みの一覧を消す。
+  // 1 回更新して取り直し、通れば反映する。更新が圏外で失敗したときも残す。
+  // 更新を拒否された・更新後も 401・403 なら保存済みの一覧を消す。
   const handleStaleRejection = useCallback(
     async (err: unknown, groupId: string): Promise<void> => {
       let rejection = err;
       if (isAccessDenied(rejection) && rejection.status === 401) {
-        const token = await refreshAccessToken();
-        if (token) {
+        const refreshed = await refreshAccessToken();
+        if (refreshed.kind === "offline") return;
+        if (refreshed.kind === "refreshed") {
           const fetchId = ++latestFetchRef.current;
           try {
-            applyFetched(fetchId, await fetchStockItems(token, groupId));
+            applyFetched(
+              fetchId,
+              groupId,
+              await fetchStockItems(refreshed.token, groupId),
+            );
             return;
           } catch (retryErr) {
             rejection = retryErr;
           }
         }
       }
+      if (groupId !== effectiveGroupIdRef.current) return;
       if (!isAccessDenied(rejection)) return;
       await clearStockItemsPageCache();
       onAccessDeniedRef.current?.(rejection.status);
@@ -235,7 +252,18 @@ export function useStockItems(
       effectiveGroupId
     ) {
       consumedInitialItemsRef.current = true;
+      snapshotGroupIdRef.current = effectiveGroupId;
       if (!staleActiveRef.current) return;
+    }
+    // 古い一覧は元のグループのもの。別のグループに変わったら捨てて通常の取得にする。
+    // トークンだけが変わったときは古い表示を続ける。
+    if (
+      staleActiveRef.current &&
+      effectiveGroupId !== snapshotGroupIdRef.current
+    ) {
+      staleActiveRef.current = false;
+      setStaleAgeMs(null);
+      setItems([]);
     }
     const isStaleFetch = staleActiveRef.current;
 
@@ -260,7 +288,7 @@ export function useStockItems(
         if (speculativeFailureRef.current === effectiveGroupId) {
           speculativeFailureRef.current = undefined;
         }
-        applyFetched(fetchId, data);
+        applyFetched(fetchId, effectiveGroupId, data);
       })
       .catch(async (err) => {
         if (cancelled) return;
@@ -328,7 +356,7 @@ export function useStockItems(
   const handleRealtimeChange = useCallback(() => {
     const fetchId = ++latestFetchRef.current;
     fetchStockItems(accessToken, effectiveGroupId)
-      .then((data) => applyFetched(fetchId, data))
+      .then((data) => applyFetched(fetchId, effectiveGroupId, data))
       .catch(() => {});
   }, [accessToken, effectiveGroupId, applyFetched]);
 

@@ -75,3 +75,59 @@ describe("peekSupabaseClient", () => {
     expect(peekSupabaseClient()).toBeNull();
   });
 });
+
+describe("refreshAccessToken", () => {
+  beforeEach(() => {
+    vi.resetModules();
+    process.env.NEXT_PUBLIC_SUPABASE_URL = "https://example.supabase.co";
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = "anon-key";
+  });
+
+  async function loadWithRefresh(result: unknown) {
+    const { createBrowserClient } = await import("@supabase/ssr");
+    vi.mocked(createBrowserClient).mockReturnValueOnce({
+      auth: { refreshSession: vi.fn().mockResolvedValue(result) },
+    } as never);
+    return import("./supabaseClient");
+  }
+
+  it("更新できたら新しいトークンを返す", async () => {
+    const { refreshAccessToken } = await loadWithRefresh({
+      data: { session: { access_token: "new-token" } },
+      error: null,
+    });
+    expect(await refreshAccessToken()).toEqual({
+      kind: "refreshed",
+      token: "new-token",
+    });
+  });
+
+  it("通信エラーなら圏外として返す", async () => {
+    const { AuthRetryableFetchError } = await import("@supabase/supabase-js");
+    const { refreshAccessToken } = await loadWithRefresh({
+      data: { session: null },
+      error: new AuthRetryableFetchError("Failed to fetch", 0),
+    });
+    expect(await refreshAccessToken()).toEqual({ kind: "offline" });
+  });
+
+  it("更新を拒否されたら拒否として返す", async () => {
+    const { AuthApiError } = await import("@supabase/supabase-js");
+    const { refreshAccessToken } = await loadWithRefresh({
+      data: { session: null },
+      error: new AuthApiError(
+        "Invalid Refresh Token",
+        400,
+        "refresh_token_not_found",
+      ),
+    });
+    expect(await refreshAccessToken()).toEqual({ kind: "denied" });
+  });
+
+  it("クライアントが無効なら拒否として返す", async () => {
+    process.env.NEXT_PUBLIC_SUPABASE_URL = "";
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { refreshAccessToken } = await import("./supabaseClient");
+    expect(await refreshAccessToken()).toEqual({ kind: "denied" });
+  });
+});

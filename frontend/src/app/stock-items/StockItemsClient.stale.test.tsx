@@ -334,7 +334,10 @@ describe("StockItemsClient: 最新の取得が拒否されたとき", () => {
 
   it("認証が失効して 401 になり、トークンを更新しても 401 なら、保存済みの一覧を消してサインアウトする", async () => {
     vi.mocked(fetchStockItems).mockRejectedValue(new HttpError(401));
-    vi.mocked(refreshAccessToken).mockResolvedValue("token-2");
+    vi.mocked(refreshAccessToken).mockResolvedValue({
+      kind: "refreshed",
+      token: "token-2",
+    });
     renderCached(Date.now() - FIVE_MINUTES);
 
     await waitFor(() => {
@@ -349,7 +352,10 @@ describe("StockItemsClient: 最新の取得が拒否されたとき", () => {
     vi.mocked(fetchStockItems)
       .mockRejectedValueOnce(new HttpError(401))
       .mockResolvedValueOnce(latestItems);
-    vi.mocked(refreshAccessToken).mockResolvedValue("token-2");
+    vi.mocked(refreshAccessToken).mockResolvedValue({
+      kind: "refreshed",
+      token: "token-2",
+    });
     renderCached(Date.now() - FIVE_MINUTES);
 
     await waitFor(() => {

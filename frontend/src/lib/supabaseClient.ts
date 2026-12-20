@@ -1,4 +1,7 @@
-import type { SupabaseClient } from "@supabase/supabase-js";
+import {
+  isAuthRetryableFetchError,
+  type SupabaseClient,
+} from "@supabase/supabase-js";
 
 function loadClient(): Promise<SupabaseClient | null> {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -43,10 +46,18 @@ export function peekSupabaseClient(): SupabaseClient | null | undefined {
   return _resolvedClient;
 }
 
-// セッションを更新して新しいアクセストークンを返す。更新できなければ null。
-export async function refreshAccessToken(): Promise<string | null> {
+export type RefreshResult =
+  | { kind: "refreshed"; token: string }
+  // 通信エラーで更新できなかった。セッションが無効とは限らない。
+  | { kind: "offline" }
+  // 更新を拒否された、またはクライアントが無効。
+  | { kind: "denied" };
+
+export async function refreshAccessToken(): Promise<RefreshResult> {
   const client = await getSupabaseClient();
-  if (!client) return null;
+  if (!client) return { kind: "denied" };
   const { data, error } = await client.auth.refreshSession();
-  return error ? null : (data.session?.access_token ?? null);
+  if (isAuthRetryableFetchError(error)) return { kind: "offline" };
+  const token = data.session?.access_token;
+  return error || !token ? { kind: "denied" } : { kind: "refreshed", token };
 }
