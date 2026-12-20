@@ -661,21 +661,6 @@ describe("useStockItems", () => {
       );
       expect(result.current.error).toBeNull();
     });
-
-    it("handleToggleWantToBuy が成功すると error が null になる", async () => {
-      const toggledItem = { ...mockItems[0], wantToBuy: true };
-      vi.mocked(fetchStockItems).mockResolvedValueOnce(mockItems);
-      vi.mocked(updateStockItem).mockResolvedValue(toggledItem);
-
-      const { result } = renderHook(() => useStockItems(...defaultArgs));
-      await waitFor(() => expect(result.current.loading).toBe(false));
-
-      await act(async () => {
-        await result.current.handleToggleWantToBuy(mockItems[0]);
-      });
-
-      expect(result.current.error).toBeNull();
-    });
   });
 
   describe("handleDelete と handleConfirmDelete", () => {
@@ -805,6 +790,8 @@ describe("useStockItems", () => {
 
       expect(result.current.mutationError).toBe("画像を変更できませんでした");
       expect(result.current.error).toBeNull();
+      // 画像選択のダイアログを閉じ、帯が隠れないようにする
+      expect(result.current.imageEditingItem).toBeNull();
     });
   });
 

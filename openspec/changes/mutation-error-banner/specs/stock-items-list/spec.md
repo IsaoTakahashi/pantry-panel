@@ -24,6 +24,7 @@ When a CRUD mutation (create / update / delete / image select / group rename / g
 - **WHEN** the user selects a new image and the API returns an error
 - **THEN** a banner with 「画像を変更できませんでした」 is displayed above the list
 - **AND** the stock list stays visible
+- **AND** the image selection dialog closes
 
 #### Scenario: User closes the error banner
 - **GIVEN** the error banner is displayed

@@ -72,9 +72,10 @@
 | S-8 | list | Create item fails | Unit | `StockItemsClient.test.tsx`「商品作成が失敗した場合はフィルターが維持されモーダルが開いたままになる」（既存。モーダル内にエラーが出る） |
 | S-9 | list | Toggle wantToBuy fails | Unit | `StockItemsClient.test.tsx`「買いたいの切り替えが失敗すると、一覧の上に帯が出て一覧は残る」（新規） |
 | S-10 | list | Delete item fails | Unit | `StockItemsClient.test.tsx`「削除が失敗すると、帯が出て商品は一覧に残る」（新規） |
-| S-11 | list | Image change fails | Unit | `StockItemsClient.test.tsx`「画像の変更が失敗すると、帯が出て一覧は残る」（新規） |
+| S-11 | list | Image change fails | Unit | `StockItemsClient.test.tsx`「画像の変更が失敗すると、帯が出て一覧は残る」（新規。画像選択のダイアログが閉じることも見る）、`useStockItems.test.ts`「handleImageSelect が API エラーで mutationError をセットし、error は変えない」（`imageEditingItem` が null になることも見る） |
 | S-12 | list | User closes the error banner | Unit | `StockItemsClient.test.tsx`「「エラーを閉じる」を押すと帯が消え、一覧は残る」（新規） |
 | S-13 | list | A later mutation succeeds | Unit | `StockItemsClient.test.tsx`「帯が出たあと、買いたいの切り替えが成功すると帯が消える」（新規） |
+| S-14 | client-hook | グループを切り替えると mutationError が消える | Unit | `useStockItems.mutation.test.ts`「グループを切り替えると mutationError が消える」（新規） |
 
 グループ名の変更・グループの作成（`handleRenameGroup` / `handleCreateNewGroup`）の失敗は spec の Scenario にはないが、Requirement の対象なので、`useStockItems.test.ts` の各「…が API エラーで mutationError をセットし、error は変えない」（書き換え）と `useStockItems.mutation.test.ts` の `it.each` で確かめる。帯の表示は S-9〜S-11 と同じ仕組みなので `StockItemsClient` では足さない。
 
@@ -131,7 +132,7 @@
 #### S-9〜S-11: 切り替え・削除・画像の変更が失敗すると、一覧の上に帯が出て一覧は残る
 **Given:** 一覧を表示している
 **When:** 醤油の「want to buy」を押す／醤油を削除して「確認」を押す／醤油の「画像を設定」から候補を選ぶ。API はエラーを返す
-**Then:** `role="alert"` の帯に操作ごとの文言が出る。醤油と味噌のカードは残り、「商品を取得できませんでした」は出ない
+**Then:** `role="alert"` の帯に操作ごとの文言が出る。醤油と味噌のカードは残り、「商品を取得できませんでした」は出ない。画像の変更では、画像選択のダイアログ（`aria-modal`）が閉じ、帯がその裏に隠れない
 
 | スコープ | 検証観点 | 備考 |
 |---------|---------|------|

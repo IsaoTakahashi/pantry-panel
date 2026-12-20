@@ -909,6 +909,10 @@ describe("StockItemsClient: 変更の失敗は一覧を残したまま帯で知�
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "画像を変更できませんでした",
     );
+    // 画像選択のダイアログ（aria-modal）が開いたままだと帯がその裏に隠れる
+    expect(
+      screen.queryByRole("dialog", { name: "画像を選択" }),
+    ).not.toBeInTheDocument();
     expectListStillVisible();
   });
 

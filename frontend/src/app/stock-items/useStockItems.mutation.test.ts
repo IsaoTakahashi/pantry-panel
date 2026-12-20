@@ -655,6 +655,30 @@ describe("変更の失敗は mutationError に操作ごとの文言で入り、e
     expect(result.current.items).toEqual(serverList);
   });
 
+  it("グループを切り替えると mutationError が消える", async () => {
+    const [toggle] = mutationCases;
+    const group2List = [item("g2", "米", "2026-12-20T00:00:00Z")];
+    vi.mocked(fetchStockItems).mockImplementation(async (_token, groupId) =>
+      groupId === "group-2" ? group2List : serverList,
+    );
+    const { result, rerender } = renderHook(
+      ({ groupId }: { groupId: string }) =>
+        useStockItems("test-token", groupId, vi.fn(), true, null),
+      { initialProps: { groupId: "group-1" } },
+    );
+    await waitFor(() => expect(result.current.items).toEqual(serverList));
+    toggle.fail();
+    await toggle.run(result);
+    expect(result.current.mutationError).toBe(
+      "買いたいの切り替えに失敗しました",
+    );
+
+    rerender({ groupId: "group-2" });
+    await waitFor(() => expect(result.current.items).toEqual(group2List));
+
+    expect(result.current.mutationError).toBeNull();
+  });
+
   it("Realtime の通知で一覧を取り直して成功しても、mutationError は消えない", async () => {
     const [toggle] = mutationCases;
     const { result } = await renderLoaded();

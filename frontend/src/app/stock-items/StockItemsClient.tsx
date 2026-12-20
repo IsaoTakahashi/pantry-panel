@@ -213,14 +213,14 @@ export default function StockItemsClient({
               {mutationError && (
                 <div
                   role="alert"
-                  className="mb-4 flex items-center justify-between gap-2 rounded-xl bg-red-50 px-4 py-2 text-red-600"
+                  className="mb-4 flex items-center justify-between gap-2 rounded-xl bg-red-50 px-4 py-2 text-red-700"
                 >
                   <span>{mutationError}</span>
                   <button
                     type="button"
                     onClick={dismissMutationError}
                     aria-label="エラーを閉じる"
-                    className="shrink-0 rounded-full p-1 hover:bg-red-100"
+                    className="shrink-0 rounded-full p-2 hover:bg-red-100"
                   >
                     <MdClose aria-hidden size={20} />
                   </button>

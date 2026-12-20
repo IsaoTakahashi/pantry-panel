@@ -439,6 +439,14 @@ export function useStockItems(
     }
   }, [isGroupConfirmed, effectiveGroupId]);
 
+  // 前のグループで失敗した変更の帯を、切り替え後のグループの画面に残さない。
+  const mutationErrorGroupRef = useRef(effectiveGroupId);
+  useEffect(() => {
+    if (mutationErrorGroupRef.current === effectiveGroupId) return;
+    mutationErrorGroupRef.current = effectiveGroupId;
+    setMutationError(null);
+  }, [effectiveGroupId]);
+
   const handleRealtimeChange = useCallback(() => {
     const fetchId = ++latestFetchRef.current;
     fetchStockItems(accessTokenRef.current, effectiveGroupId)
@@ -587,6 +595,7 @@ export function useStockItems(
       await applyMutation((prev) => replaceStockItem(prev, updated));
       setMutationError(null);
     } catch {
+      setImageEditingItem(null);
       setMutationError("画像を変更できませんでした");
     }
   };
