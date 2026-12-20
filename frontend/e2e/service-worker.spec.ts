@@ -254,6 +254,26 @@ test.describe("Service Worker", () => {
       );
     }
 
+    // 裏の取り直し（307 → opaqueredirect → 消去）の完了を待つ。消えなければ
+    // 残っている本文を返す。
+    async function waitForSavedPageCleared(
+      page: import("@playwright/test").Page,
+    ): Promise<string | null> {
+      return page.evaluate(async (cacheName) => {
+        const url = new URL("/stock-items", location.origin).toString();
+        const deadline = Date.now() + 10_000;
+        while (Date.now() < deadline) {
+          const cache = await caches.open(cacheName);
+          const match = await cache.match(url);
+          if (!match) return null;
+          await new Promise((r) => setTimeout(r, 100));
+        }
+        const cache = await caches.open(cacheName);
+        const match = await cache.match(url);
+        return match ? await match.text() : null;
+      }, PAGE_CACHE);
+    }
+
     test("保存済みの /stock-items はネットワークを待たずに保存済みの HTML で表示される", async ({
       page,
     }) => {
@@ -276,19 +296,7 @@ test.describe("Service Worker", () => {
       await page.goto("/stock-items");
       await expect(page.locator("#planted")).toBeVisible();
 
-      const remaining = await page.evaluate(async (cacheName) => {
-        const url = new URL("/stock-items", location.origin).toString();
-        const deadline = Date.now() + 10_000;
-        while (Date.now() < deadline) {
-          const cache = await caches.open(cacheName);
-          const match = await cache.match(url);
-          if (!match) return null;
-          await new Promise((r) => setTimeout(r, 100));
-        }
-        const cache = await caches.open(cacheName);
-        const match = await cache.match(url);
-        return match ? await match.text() : null;
-      }, PAGE_CACHE);
+      const remaining = await waitForSavedPageCleared(page);
       expect(remaining).toBeNull();
     });
 
@@ -300,6 +308,8 @@ test.describe("Service Worker", () => {
       await plantStockItems(page);
       await page.goto("/stock-items");
       await expect(page.locator("#planted")).toBeVisible();
+      // 裏の取り直しが保存済みの一覧を消し終えてから植え直す
+      expect(await waitForSavedPageCleared(page)).toBeNull();
       await plantStockItems(page);
 
       await context.setOffline(true);
