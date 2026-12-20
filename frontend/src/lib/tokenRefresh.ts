@@ -16,3 +16,12 @@ export function shouldRefreshAccessToken(
   if (iat === null || exp === null || exp <= iat) return false;
   return nowSeconds - iat >= (exp - iat) / 2;
 }
+
+// スライディング更新を成功させたあと、次に実行するまでの最低間隔（秒）。寿命の
+// 半分、ただし最低 10 分。端末の時計が進んでいて、発行直後のトークンも「半分
+// 過ぎ」と判定されてしまう場合に、更新が連続するのを防ぐ。
+export function slidingRefreshMinIntervalSeconds(accessToken: string): number {
+  const { iat, exp } = readJwtClaims(accessToken);
+  const halfLife = iat !== null && exp !== null ? (exp - iat) / 2 : 0;
+  return Math.max(halfLife, 600);
+}

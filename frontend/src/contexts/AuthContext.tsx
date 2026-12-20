@@ -17,7 +17,10 @@ import {
 } from "@/lib/activeGroupCookie";
 import { fetchMyGroups } from "@/lib/authApi";
 import { getSupabaseClient } from "@/lib/supabaseClient";
-import { shouldRefreshAccessToken } from "@/lib/tokenRefresh";
+import {
+  shouldRefreshAccessToken,
+  slidingRefreshMinIntervalSeconds,
+} from "@/lib/tokenRefresh";
 import type { GroupInfo } from "@/types/group";
 
 const ACTIVE_GROUP_KEY = "pantry-panel:active-group-id";
@@ -25,6 +28,10 @@ const ACTIVE_GROUP_KEY = "pantry-panel:active-group-id";
 // requestIdleCallback が無い環境（iOS Safari など）で、描画のあとに回すための
 // 待ち時間。requestIdleCallback がある環境では、最悪でもこの時間で実行する。
 const SLIDING_REFRESH_DELAY_MS = 1000;
+
+// refreshSession() が解決しないまま実行中のフラグが立ち続けないよう、この時間を
+// 過ぎたら実行中の扱いを解除する。
+const SLIDING_REFRESH_STUCK_MS = 30_000;
 
 // 描画を妨げないよう、更新を idle のあとに回す。取り消し関数を返す。
 function scheduleWhenIdle(callback: () => void): () => void {
@@ -210,28 +217,56 @@ export function AuthProvider({
   // 再読み込みに任せる）。成功すると onAuthStateChange(TOKEN_REFRESHED) が
   // 届き、既存の処理がセッションを差し替える。失敗は supabase-js が状態を
   // 管理し、次の契機で再試行されるので握りつぶす。
-  const slidingRefreshInFlightRef = useRef(false);
+  //
+  // 端末の時計が寿命の半分以上進んでいると、発行直後のトークンも「半分過ぎ」と
+  // 判定され、更新→TOKEN_REFRESHED→更新…とループしうる。そこで、更新が成功した
+  // 時刻（端末の時計）を持ち、そこから最低間隔（寿命の半分、最低 10 分）が経つ
+  // までは再実行しない。失敗は記録しない（次の契機で再試行する）。
+  const slidingRefreshStartedAtRef = useRef<number | null>(null);
+  const slidingRefreshSucceededAtRef = useRef<number | null>(null);
   const accessToken = session?.access_token;
   useEffect(() => {
     if (!accessToken) return;
     let cancelScheduled: (() => void) | null = null;
 
+    const canRefreshNow = () => {
+      const nowMs = Date.now();
+      const startedAt = slidingRefreshStartedAtRef.current;
+      if (startedAt !== null && nowMs - startedAt < SLIDING_REFRESH_STUCK_MS) {
+        return false;
+      }
+      const succeededAt = slidingRefreshSucceededAtRef.current;
+      if (
+        succeededAt !== null &&
+        nowMs - succeededAt <
+          slidingRefreshMinIntervalSeconds(accessToken) * 1000
+      ) {
+        return false;
+      }
+      return shouldRefreshAccessToken(accessToken, nowMs / 1000);
+    };
     const refreshIfNeeded = () => {
       cancelScheduled = null;
-      if (slidingRefreshInFlightRef.current) return;
-      if (!shouldRefreshAccessToken(accessToken, Date.now() / 1000)) return;
-      slidingRefreshInFlightRef.current = true;
+      if (!canRefreshNow()) return;
+      const startedAt = Date.now();
+      slidingRefreshStartedAtRef.current = startedAt;
       getSupabaseClient()
         .then((client) => client?.auth.refreshSession())
+        .then((result) => {
+          if (result && !result.error) {
+            slidingRefreshSucceededAtRef.current = Date.now();
+          }
+        })
         .catch(() => {})
         .finally(() => {
-          slidingRefreshInFlightRef.current = false;
+          // 後から始まった更新の実行中フラグを消さない
+          if (slidingRefreshStartedAtRef.current === startedAt) {
+            slidingRefreshStartedAtRef.current = null;
+          }
         });
     };
     const schedule = () => {
-      if (cancelScheduled) return;
-      if (slidingRefreshInFlightRef.current) return;
-      if (!shouldRefreshAccessToken(accessToken, Date.now() / 1000)) return;
+      if (cancelScheduled || !canRefreshNow()) return;
       cancelScheduled = scheduleWhenIdle(refreshIfNeeded);
     };
     const onVisibilityChange = () => {

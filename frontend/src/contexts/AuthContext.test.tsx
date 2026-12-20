@@ -989,7 +989,7 @@ describe("AuthContext: スライディング更新", () => {
   });
 
   it("(d) 実行中に visibilitychange が重なっても、2 回目は呼ばれない", async () => {
-    const pending = deferred<{ data: unknown; error: null }>();
+    const pending = deferred<{ data: unknown; error: Error | null }>();
     mockRefreshSession.mockReturnValue(pending.promise);
     mockGetSession.mockResolvedValue({
       data: { session: sessionWith(tokenIssuedAt(-(TTL / 2 + 1))) },
@@ -1004,9 +1004,9 @@ describe("AuthContext: スライディング更新", () => {
 
     expect(mockRefreshSession).toHaveBeenCalledTimes(1);
 
-    // 完了後は、まだ半分を過ぎていれば（トークンが差し替わらなければ）再試行できる。
+    // 失敗で完了した後は、次の契機で再試行できる（成功後は最低間隔が空く）。
     await act(async () => {
-      pending.resolve({ data: {}, error: null });
+      pending.resolve({ data: {}, error: new Error("x") });
     });
     act(() => setVisibility("visible"));
     await advance(10_000);
@@ -1108,6 +1108,78 @@ describe("AuthContext: スライディング更新", () => {
     await advance(10_000);
 
     expect(mockRefreshSession).not.toHaveBeenCalled();
+  });
+
+  it("端末の時計が寿命の半分以上進んでいても、成功後は最低間隔（寿命の半分）が経つまで再実行せず、ループしない", async () => {
+    let listener: ((event: string, s: unknown) => void) | undefined;
+    mockOnAuthStateChange.mockImplementation((cb) => {
+      listener = cb;
+      return { data: { subscription: { unsubscribe: vi.fn() } } };
+    });
+    // 端末の時計が 25 時間進んでいる: サーバーが発行した直後のトークン（iat は
+    // サーバーの時計）でも、端末の時計では常に半分過ぎと判定される。
+    vi.setSystemTime(new Date(START.getTime() + 25 * 3600 * 1000));
+    mockGetSession.mockResolvedValue({
+      data: { session: sessionWith(tokenIssuedAt(0)) },
+    });
+    renderWithAuth();
+    await settle();
+    await advance(10_000);
+    expect(mockRefreshSession).toHaveBeenCalledTimes(1);
+
+    // 更新後の新しいトークンも端末の時計では半分過ぎ。TOKEN_REFRESHED が来ても、
+    // 表示に戻っても、再び呼ばれない。
+    await act(async () => {
+      listener?.("TOKEN_REFRESHED", sessionWith(tokenIssuedAt(1)));
+    });
+    await advance(10_000);
+    act(() => setVisibility("visible"));
+    await advance(10_000);
+    expect(mockRefreshSession).toHaveBeenCalledTimes(1);
+
+    // 最低間隔（寿命の半分 = 24h）が経てば、次の契機で再び呼ばれる。
+    await advance((TTL / 2) * 1000);
+    act(() => setVisibility("visible"));
+    await advance(10_000);
+    expect(mockRefreshSession).toHaveBeenCalledTimes(2);
+  });
+
+  it("更新が失敗したときは最低間隔の対象にならず、次の契機で再試行される", async () => {
+    mockRefreshSession.mockResolvedValue({ data: {}, error: new Error("x") });
+    mockGetSession.mockResolvedValue({
+      data: { session: sessionWith(tokenIssuedAt(-(TTL / 2 + 1))) },
+    });
+    renderWithAuth();
+    await settle();
+    await advance(10_000);
+    expect(mockRefreshSession).toHaveBeenCalledTimes(1);
+
+    act(() => setVisibility("visible"));
+    await advance(10_000);
+
+    expect(mockRefreshSession).toHaveBeenCalledTimes(2);
+  });
+
+  it("refreshSession が解決しなくても、30 秒経てば実行中の扱いを解除し、次の契機で再試行できる", async () => {
+    mockRefreshSession.mockReturnValue(new Promise(() => {}));
+    mockGetSession.mockResolvedValue({
+      data: { session: sessionWith(tokenIssuedAt(-(TTL / 2 + 1))) },
+    });
+    renderWithAuth();
+    await settle();
+    await advance(10_000);
+    expect(mockRefreshSession).toHaveBeenCalledTimes(1);
+
+    // 30 秒以内は重ねて呼ばない
+    act(() => setVisibility("visible"));
+    await advance(5_000);
+    expect(mockRefreshSession).toHaveBeenCalledTimes(1);
+
+    await advance(30_000);
+    act(() => setVisibility("visible"));
+    await advance(10_000);
+
+    expect(mockRefreshSession).toHaveBeenCalledTimes(2);
   });
 
   it("更新が成功して TOKEN_REFRESHED が届き新しいトークンに差し替わると、それ以上は更新しない", async () => {
