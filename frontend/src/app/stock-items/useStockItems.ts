@@ -153,8 +153,8 @@ export function useStockItems(
   // 表示している間（最新を反映するまで）true。取得の種類ではなくこの状態で、
   // Loading にするか・失敗をページのエラーにするかを決める。
   const staleActiveRef = useRef(false);
-  // 古い一覧が属するグループ。取得 effect が初回に一覧を受け取った時点の値。
-  const snapshotGroupIdRef = useRef<string | undefined>(undefined);
+  // 古い一覧が属するグループ。SSR が渡した一覧はマウント時点のグループのもの。
+  const [snapshotGroupId] = useState(effectiveGroupId);
   useEffect(() => {
     const now = Date.now();
     const stale =
@@ -262,15 +262,11 @@ export function useStockItems(
       effectiveGroupId
     ) {
       consumedInitialItemsRef.current = true;
-      snapshotGroupIdRef.current = effectiveGroupId;
       if (!staleActiveRef.current) return;
     }
     // 古い一覧は元のグループのもの。別のグループに変わったら捨てて通常の取得にする。
     // トークンだけが変わったときは古い表示を続ける。
-    if (
-      staleActiveRef.current &&
-      effectiveGroupId !== snapshotGroupIdRef.current
-    ) {
+    if (staleActiveRef.current && effectiveGroupId !== snapshotGroupId) {
       staleActiveRef.current = false;
       setStaleAgeMs(null);
       setItems([]);
@@ -343,7 +339,44 @@ export function useStockItems(
     retryTick,
     applyFetched,
     handleStaleRejection,
+    snapshotGroupId,
   ]);
+
+  // 古い一覧の取得が圏外で失敗したまま通信が戻ったとき、印が残り続けないよう、
+  // 古い一覧を表示している間だけ online / 画面復帰で最新を取り直す。トークンの
+  // 変化では取り直さない（#362）。進行中の取り直しには重ねない。
+  const isStaleShown = staleAgeMs !== null;
+  const staleRefetchInFlightRef = useRef(false);
+  useEffect(() => {
+    if (!isStaleShown) return;
+    const refetch = () => {
+      const groupId = effectiveGroupIdRef.current;
+      if (
+        !staleActiveRef.current ||
+        staleRefetchInFlightRef.current ||
+        !groupId
+      ) {
+        return;
+      }
+      staleRefetchInFlightRef.current = true;
+      const fetchId = ++latestFetchRef.current;
+      fetchStockItems(accessTokenRef.current, groupId)
+        .then((data) => applyFetched(fetchId, groupId, data))
+        .catch((err) => handleStaleRejection(err, groupId))
+        .finally(() => {
+          staleRefetchInFlightRef.current = false;
+        });
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") refetch();
+    };
+    window.addEventListener("online", refetch);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      window.removeEventListener("online", refetch);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
+  }, [isStaleShown, applyFetched, handleStaleRejection]);
 
   // レビュー指摘の修正: 推測フェーズで失敗した effectiveGroupId が、そのまま同じ id
   // で確定した場合に限り、一度だけ再フェッチを起こす。main fetch effect は
@@ -536,10 +569,15 @@ export function useStockItems(
     setIsModalOpen(true);
   };
 
+  // 所属の確定などでグループが変わった直後の描画では、古い一覧を effect が
+  // 捨てる前に描いてしまわないよう、描画時点で旧グループの一覧と印を隠す。
+  const snapshotDiscarded =
+    isStaleShown && effectiveGroupId !== snapshotGroupId;
+
   return {
-    items,
-    staleAgeMs,
-    loading,
+    items: snapshotDiscarded ? [] : items,
+    staleAgeMs: snapshotDiscarded ? null : staleAgeMs,
+    loading: loading || snapshotDiscarded,
     error,
     isModalOpen,
     urlModalOpen,

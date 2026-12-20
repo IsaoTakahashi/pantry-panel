@@ -326,3 +326,139 @@ describe("古い一覧の表示中に取得の条件が変わったとき", () =
     expect(result.current.items).toEqual(latestItems);
   });
 });
+
+describe("古い一覧の表示中にグループが変わった直後の描画", () => {
+  it("旧グループの一覧と印を返さず、Loading として描く", async () => {
+    vi.mocked(fetchStockItems).mockReturnValue(new Promise(() => {}));
+    const renderedAt = Date.now() - FIVE_MINUTES;
+    const seen: { items: StockItem[]; loading: boolean }[] = [];
+    const { rerender } = renderHook(
+      ({ groupId }) => {
+        const state = useStockItems(
+          "token-1",
+          groupId,
+          vi.fn(),
+          true,
+          savedItems,
+          { renderedAt },
+        );
+        seen.push({ items: state.items, loading: state.loading });
+        return state;
+      },
+      { initialProps: { groupId: "group-x" } },
+    );
+    await waitFor(() => expect(fetchStockItems).toHaveBeenCalledTimes(1));
+    seen.length = 0;
+
+    rerender({ groupId: "group-y" });
+
+    expect(seen[0]).toEqual({ items: [], loading: true });
+  });
+});
+
+describe("古い一覧の取得が圏外で失敗したあと通信が戻ったとき", () => {
+  function setVisibility(state: "visible" | "hidden") {
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      get: () => state,
+    });
+  }
+
+  afterEach(() => setVisibility("visible"));
+
+  it("online で最新の取得をやり直し、反映されたら印が消える", async () => {
+    vi.mocked(fetchStockItems)
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockResolvedValueOnce(latestItems);
+    const { result } = renderStale();
+    await waitFor(() => expect(fetchStockItems).toHaveBeenCalledTimes(1));
+    await act(async () => {});
+    expect(result.current.staleAgeMs).not.toBeNull();
+
+    await act(async () => {
+      window.dispatchEvent(new Event("online"));
+    });
+
+    expect(fetchStockItems).toHaveBeenCalledTimes(2);
+    expect(result.current.items).toEqual(latestItems);
+    expect(result.current.staleAgeMs).toBeNull();
+  });
+
+  it("visible に戻ったときも取り直す。hidden のときは取り直さない", async () => {
+    vi.mocked(fetchStockItems)
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockResolvedValueOnce(latestItems);
+    const { result } = renderStale();
+    await waitFor(() => expect(fetchStockItems).toHaveBeenCalledTimes(1));
+    await act(async () => {});
+
+    setVisibility("hidden");
+    await act(async () => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    expect(fetchStockItems).toHaveBeenCalledTimes(1);
+
+    setVisibility("visible");
+    await act(async () => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    expect(fetchStockItems).toHaveBeenCalledTimes(2);
+    expect(result.current.staleAgeMs).toBeNull();
+  });
+
+  it("取り直しが進行中なら重ねない。失敗したら次のイベントでやり直せる", async () => {
+    const retry = deferred<StockItem[]>();
+    vi.mocked(fetchStockItems)
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockReturnValueOnce(retry.promise)
+      .mockResolvedValueOnce(latestItems);
+    const { result } = renderStale();
+    await waitFor(() => expect(fetchStockItems).toHaveBeenCalledTimes(1));
+    await act(async () => {});
+
+    await act(async () => {
+      window.dispatchEvent(new Event("online"));
+      window.dispatchEvent(new Event("online"));
+    });
+    expect(fetchStockItems).toHaveBeenCalledTimes(2);
+
+    await act(async () => retry.reject(new TypeError("Failed to fetch")));
+    expect(result.current.staleAgeMs).not.toBeNull();
+
+    await act(async () => {
+      window.dispatchEvent(new Event("online"));
+    });
+    expect(result.current.items).toEqual(latestItems);
+    expect(result.current.staleAgeMs).toBeNull();
+  });
+
+  it("古い一覧を表示していないときは、online でも取り直さない", async () => {
+    vi.mocked(fetchStockItems).mockResolvedValue(latestItems);
+    const { result } = renderStale();
+    await waitFor(() => expect(result.current.staleAgeMs).toBeNull());
+    expect(fetchStockItems).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      window.dispatchEvent(new Event("online"));
+    });
+
+    expect(fetchStockItems).toHaveBeenCalledTimes(1);
+  });
+
+  it("取り直しが 401 で更新も拒否されたら、保存済みの一覧を消して onAccessDenied を呼ぶ", async () => {
+    vi.mocked(fetchStockItems)
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockRejectedValueOnce(new HttpError(401));
+    vi.mocked(refreshAccessToken).mockResolvedValue({ kind: "denied" });
+    const { onAccessDenied } = renderStale();
+    await waitFor(() => expect(fetchStockItems).toHaveBeenCalledTimes(1));
+    await act(async () => {});
+
+    await act(async () => {
+      window.dispatchEvent(new Event("online"));
+    });
+
+    expect(clearStockItemsPageCache).toHaveBeenCalled();
+    expect(onAccessDenied).toHaveBeenCalledWith(401);
+  });
+});

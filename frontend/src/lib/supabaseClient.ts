@@ -1,4 +1,5 @@
 import {
+  isAuthRefreshDiscardedError,
   isAuthRetryableFetchError,
   type SupabaseClient,
 } from "@supabase/supabase-js";
@@ -58,6 +59,15 @@ export async function refreshAccessToken(): Promise<RefreshResult> {
   if (!client) return { kind: "denied" };
   const { data, error } = await client.auth.refreshSession();
   if (isAuthRetryableFetchError(error)) return { kind: "offline" };
+  // 別タブなどが先にリフレッシュトークンを回転させると、この更新は破棄される。
+  // セッション自体は有効なので、保存されたセッションを読み直す。
+  if (isAuthRefreshDiscardedError(error)) {
+    const { data: stored } = await client.auth.getSession();
+    const storedToken = stored.session?.access_token;
+    return storedToken
+      ? { kind: "refreshed", token: storedToken }
+      : { kind: "denied" };
+  }
   const token = data.session?.access_token;
   return error || !token ? { kind: "denied" } : { kind: "refreshed", token };
 }

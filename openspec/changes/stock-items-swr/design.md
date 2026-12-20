@@ -69,11 +69,11 @@ Serwist 標準の `StaleWhileRevalidate` を使う。navigation preload の応�
 `useStockItems` に `isStale`（D4 の判定結果）を入れる。古いときは `initialItems` があっても最初の取得を飛ばさない。結果ごとの扱い:
 
 - 成功: 一覧を置き換え、`isStale` を false にする
-- `HttpError` の 401: Supabase のセッションを 1 回更新し、新しいトークンで 1 回だけ取り直す。通れば一覧を置き換えて印を消す。更新を拒否された、または取り直しも 401 なら `pantry-stock-items-page` を消してサインアウト（ログイン画面へ）する。更新が通信エラー（`AuthRetryableFetchError`）で失敗したときは圏外と同じ扱いで、一覧と印を残し、消去もサインアウトもしない（`refreshAccessToken` は `refreshed` / `offline` / `denied` を返して区別する）
+- `HttpError` の 401: Supabase のセッションを 1 回更新し、新しいトークンで 1 回だけ取り直す。通れば一覧を置き換えて印を消す。更新を拒否された、または取り直しも 401 なら `pantry-stock-items-page` を消してサインアウト（ログイン画面へ）する。更新が通信エラー（`AuthRetryableFetchError`）で失敗したときは圏外と同じ扱いで、一覧と印を残し、消去もサインアウトもしない（`refreshAccessToken` は `refreshed` / `offline` / `denied` を返して区別する）。別タブなどが先にリフレッシュトークンを回転させて更新が破棄された（`AuthRefreshDiscardedError`）ときは拒否ではない。保存されたセッションを読み直し、トークンがあれば `refreshed`、無ければ `denied` とする
 - `HttpError` の 403: `pantry-stock-items-page` を消すだけで画面は移さない。推測 groupId の 403 が `/api/groups/me` の確定より先に届くことがあり、ここで `/no-group` へ移すと所属の残るユーザーを誤って移してしまう。所属がゼロなら AuthGuard が `/no-group` へ移し、所属が残れば effectiveGroupId が変わって通常の取得になる
-- それ以外（ネットワーク失敗など）: 一覧と印をそのまま残し、ページ全体のエラーに切り替えない
+- それ以外（ネットワーク失敗など）: 一覧と印をそのまま残し、ページ全体のエラーに切り替えない。印が残ったまま通信が戻ったときのため、古い一覧を表示している間だけ `online` と画面復帰（`visibilitychange` が visible）で最新を取り直す（進行中なら重ねず、結果の扱いはこの D5 と同じ）。印が消えたらリスナーは外す
 
-古い一覧は、最初に受け取ったときの groupId に結びつく。`effectiveGroupId` がそれと変わったら、古い一覧と印を捨てて通常の取得（Loading）にする（推測 groupId が 403 になり別のグループに確定する場合も同じ）。`accessToken` だけが変わったときは古い表示を続ける。
+古い一覧は、最初に受け取ったときの groupId に結びつく。`effectiveGroupId` がそれと変わったら、古い一覧と印を捨てて通常の取得（Loading）にする（推測 groupId が 403 になり別のグループに確定する場合も同じ）。この切り替えは effect の中で行うため、グループが変わった直後の描画で旧グループの一覧が 1 フレーム描かれないよう、hook は描画時に「古い一覧を表示中で `effectiveGroupId` が古い一覧のグループと違う」なら空の一覧・印なし・Loading を返す。`accessToken` だけが変わったときは古い表示を続ける。
 
 古くないとき（新しい HTML）は今までどおり最初の取得を飛ばす。
 
