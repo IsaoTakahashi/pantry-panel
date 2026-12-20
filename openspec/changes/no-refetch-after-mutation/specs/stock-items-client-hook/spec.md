@@ -33,17 +33,16 @@
 ## MODIFIED Requirements
 
 ### Requirement: 全 CRUD ハンドラがエラーを error state に反映する
-`handleCreate`, `handleSave`, `handleToggleWantToBuy`, `handleConfirmDelete`, `handleImageSelect`, `handleRenameGroup`, `handleCreateNewGroup` は、API 呼び出しが失敗したときに `error` state をセットする SHALL。成功時は `setError(null)` でエラーをクリアする MUST。
+`handleSave`, `handleToggleWantToBuy`, `handleConfirmDelete`, `handleImageSelect`, `handleRenameGroup`, `handleCreateNewGroup` は、API 呼び出しが失敗したときに `error` state をセットする SHALL。成功時は `setError(null)` でエラーをクリアする MUST。`handleCreate` は失敗を `error` state にせず呼び出し元（作成モーダル）へ投げる MUST。
 
 #### Scenario: handleCreate が API エラーで error をセットする
 - **WHEN** `handleCreate` が呼ばれ、`createStockItem` が例外を投げる
-- **THEN** `error` に "商品の追加に失敗しました" または例外メッセージがセットされる
+- **THEN** 例外が呼び出し元に投げられる
 - **AND** `items` は変化しない
 
 #### Scenario: handleCreate が成功後に error をクリアする
 - **WHEN** `handleCreate` が呼ばれ、`createStockItem` が成功する
-- **THEN** `error` が `null` にリセットされる
-- **AND** 一覧を全件取り直さずに、API が返した商品が `sortedAt` 降順の位置で `items` に加わる
+- **THEN** 一覧を全件取り直さずに、API が返した商品が `sortedAt` 降順の位置で `items` に加わる
 
 #### Scenario: handleToggleWantToBuy が API エラーで楽観的更新を戻す
 - **WHEN** `handleToggleWantToBuy` が呼ばれ、`updateStockItem` が例外を投げる

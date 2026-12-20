@@ -67,8 +67,8 @@
 | S-3 | client-hook | 変更の途中でグループが切り替わったら書き換えない | Unit | 同「handleCreate: 切り替え後のグループの一覧に、前のグループで作成した商品は加わらない」「handleConfirmDelete: 切り替え後のグループの一覧は書き換えない」 |
 | S-4 | client-hook | 画像付きの作成で画像の更新だけが失敗しても作成した商品は加わる | Unit | 同「handleCreate（画像あり）: 画像の更新だけが失敗しても…」 |
 | S-5 | client-hook | 印が出ている間に削除する | Unit | 同「印が出ている間に削除すると、一覧が全件取り直された結果に置き換わり、印が消える」 |
-| S-6 | client-hook | handleCreate が API エラーで error をセットする | Unit | `useStockItems.test.ts`「handleCreate が API エラーを caller に re-throw する」（既存。items が変わらないこと） |
-| S-7 | client-hook | handleCreate が成功後に error をクリアする | Unit + E2E | `useStockItems.mutation.test.ts`「handleCreate: 作成した商品が sortedAt 降順の位置に加わり、一覧は取り直さない」「handleCreate（画像あり）: 画像の更新の応答で置き換えた商品が加わり…」、`stockItemsList.test.ts` の `addStockItem`、E2E `stock-items.spec.ts`「商品を登録して削除できる」 |
+| S-6 | client-hook | handleCreate が API エラーで error をセットする（名前は既存のまま。中身は呼び出し元へ投げる） | Unit | `useStockItems.test.ts`「handleCreate が API エラーを caller に re-throw する」（既存。items が変わらないこと） |
+| S-7 | client-hook | handleCreate が成功後に error をクリアする（名前は既存のまま。中身は商品が加わる） | Unit + E2E | `useStockItems.mutation.test.ts`「handleCreate: 作成した商品が sortedAt 降順の位置に加わり、一覧は取り直さない」「handleCreate（画像あり）: 画像の更新の応答で置き換えた商品が加わり…」、`stockItemsList.test.ts` の `addStockItem`、E2E `stock-items.spec.ts`「商品を登録して削除できる」 |
 | S-8 | client-hook | handleToggleWantToBuy が API エラーで楽観的更新を戻す | Unit | `useStockItems.mutation.test.ts`「失敗までの間に Realtime の再取得で他の商品が変わっていても、その変更は残り、対象の wantToBuy だけが戻る」「他に変更がなければ、押す前の一覧に戻りエラーが出る」 |
 | S-9 | client-hook | handleConfirmDelete が API エラーで error をセットする | Unit | `useStockItems.test.ts`「handleConfirmDelete が API エラーで error をセットする」（既存） |
 | S-10 | client-hook | handleDelete を呼ぶと confirmDeleteItem がセットされる | Unit | `useStockItems.test.ts`「handleDelete を呼ぶと confirmDeleteItem がセットされる」（既存） |
