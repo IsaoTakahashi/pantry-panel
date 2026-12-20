@@ -25,6 +25,7 @@ function setup(auth: Partial<ReturnType<typeof useAuth>>) {
     initialGroupId: undefined,
     initialAuthenticated: false,
     loading: false,
+    groupsUnconfirmed: false,
     signInWithGoogle: vi.fn(),
     signOut: vi.fn(),
     refreshGroup: vi.fn(),
@@ -69,6 +70,39 @@ describe("AuthGuard", () => {
       );
       expect(screen.queryByText("content")).not.toBeInTheDocument();
       expect(mockPush).not.toHaveBeenCalled();
+    });
+
+    it("所属グループが未確定（取得が通信エラー）で推測グループがあるとき、/no-group へ移らず children を表示する", () => {
+      setup({
+        session: { access_token: "tok" } as never,
+        group: null,
+        initialGroupId: "g1",
+        groupsUnconfirmed: true,
+        loading: false,
+      });
+      render(
+        <AuthGuard>
+          <span>content</span>
+        </AuthGuard>,
+      );
+      expect(screen.getByText("content")).toBeInTheDocument();
+      expect(mockPush).not.toHaveBeenCalled();
+    });
+
+    it("所属グループが確定済みで group が無いときは /no-group へ移る", () => {
+      setup({
+        session: { access_token: "tok" } as never,
+        group: null,
+        initialGroupId: "g1",
+        groupsUnconfirmed: false,
+        loading: false,
+      });
+      render(
+        <AuthGuard>
+          <span>content</span>
+        </AuthGuard>,
+      );
+      expect(mockPush).toHaveBeenCalledWith("/no-group");
     });
 
     it("session も group も無く loading=true のとき children を表示しない", () => {

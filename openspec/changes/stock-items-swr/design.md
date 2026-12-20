@@ -104,6 +104,14 @@ Serwist 標準の `StaleWhileRevalidate` を使う。navigation preload の応�
 
 ヘッダーのグループ名の近くに小さなバッジ（スピナー + 文言）、ヘッダー直下に高さ 2〜3px の teal の読み込みバー、一覧を `opacity: .55` 前後に落とす。モックは `.superpowers/brainstorm/93325-1797724277/content/stale-indicator.html`。圏外で取得に失敗した後もバッジ・バー・減光は残す（スピナーを止めるかは builder の判断）。`prefers-reduced-motion` ではスピナーとバーのアニメーションを止める。
 
+### D9. 所属グループの取得が通信エラーで失敗したら「未確定」とし、推測グループのまま留まる
+
+`fetchMyGroups` の失敗（圏外などの例外。403/404 は `authApi` が `[]` を返すので別）を、これまでは `[]`（所属なし）と同じに扱っていた。すると保存済み HTML を圏外で開いたとき `group` が null になり、AuthGuard が `/no-group` への遷移を繰り返し、古さの印も出ない。
+
+推測グループ（`initialGroupId`、cookie / localStorage 由来）があるときに限り、失敗を `AuthContext` の `groupsUnconfirmed=true` として持つ。`applyGroups` は呼ばない（`group` は null のまま、`initialGroupId` も保つ）。AuthGuard は `groupsUnconfirmed && initialGroupId` の間は `/no-group` へ移さない。`group` が null のままなので `isGroupConfirmed=false` が保たれ、書き込み UI のガードは壊れない。推測グループが無いときは従来どおり所属なしとして扱う（表示する画面が無く空白になるため）。`online` イベントで同じトークンのまま所属を取り直し、結果で確定する（所属なしなら `/no-group`）。本当に所属が無くなっていれば在庫取得が 403 になり、D3 / D5 の仕組みで保存済み一覧が消える。
+
+代替案: 推測グループから合成した `group` を置く。名前・ロールが無く、未確定のまま書き込みが通ってしまうので採らない。
+
 ## Risks / Trade-offs
 
 - [端末の時計が大きくずれていると、新しい HTML でも印が出る、または古い HTML で印が出ない] → 前者は最新取得の成功で消える。後者は最新取得で一覧が置き換わるので、古い在庫が残り続けることはない

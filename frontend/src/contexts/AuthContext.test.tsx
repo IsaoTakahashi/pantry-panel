@@ -846,6 +846,139 @@ describe("AuthContext", () => {
 // 消す。ログインは /auth/callback（サーバー）から /stock-items へ直接移り、その
 // ナビゲーションを SW が保存済み HTML で即答するため、消すのは OAuth へ出る前
 // でなければ間に合わない。
+function UnconfirmedConsumer() {
+  const { group, initialGroupId, groupsUnconfirmed, loading } = useAuth();
+  if (loading) return <span>loading</span>;
+  return (
+    <span>
+      {`group=${group?.name ?? "null"};initial=${initialGroupId ?? "none"};unconfirmed=${groupsUnconfirmed}`}
+    </span>
+  );
+}
+describe("所属グループの取得が通信エラーで失敗したとき", () => {
+  const session = { access_token: "tok", user: { id: "u1" } };
+
+  it("推測グループ（initialGroupId）を保ったまま未確定として扱う", async () => {
+    mockGetSession.mockResolvedValue({ data: { session } });
+    vi.mocked(fetchMyGroups).mockRejectedValue(
+      new TypeError("Failed to fetch"),
+    );
+    render(
+      <AuthProvider initialGroupId="g1">
+        <UnconfirmedConsumer />
+      </AuthProvider>,
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByText("group=null;initial=g1;unconfirmed=true"),
+      ).toBeInTheDocument(),
+    );
+  });
+
+  it("推測グループが無いときは従来どおり所属なし（未確定にしない）", async () => {
+    mockGetSession.mockResolvedValue({ data: { session } });
+    vi.mocked(fetchMyGroups).mockRejectedValue(
+      new TypeError("Failed to fetch"),
+    );
+    render(
+      <AuthProvider>
+        <UnconfirmedConsumer />
+      </AuthProvider>,
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByText("group=null;initial=none;unconfirmed=false"),
+      ).toBeInTheDocument(),
+    );
+  });
+
+  it("所属なし（403/404 の空配列）の取得結果は未確定ではなく所属なしとして確定する", async () => {
+    mockGetSession.mockResolvedValue({ data: { session } });
+    vi.mocked(fetchMyGroups).mockResolvedValue([]);
+    render(
+      <AuthProvider initialGroupId="g1">
+        <UnconfirmedConsumer />
+      </AuthProvider>,
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByText("group=null;initial=none;unconfirmed=false"),
+      ).toBeInTheDocument(),
+    );
+  });
+
+  it("online イベントで所属を取り直して確定する", async () => {
+    mockGetSession.mockResolvedValue({ data: { session } });
+    vi.mocked(fetchMyGroups)
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockResolvedValueOnce([
+        { groupId: "g1", name: "我が家", role: "owner" },
+      ]);
+    render(
+      <AuthProvider initialGroupId="g1">
+        <UnconfirmedConsumer />
+      </AuthProvider>,
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByText("group=null;initial=g1;unconfirmed=true"),
+      ).toBeInTheDocument(),
+    );
+    act(() => {
+      window.dispatchEvent(new Event("online"));
+    });
+    await waitFor(() =>
+      expect(
+        screen.getByText("group=我が家;initial=g1;unconfirmed=false"),
+      ).toBeInTheDocument(),
+    );
+    expect(fetchMyGroups).toHaveBeenCalledTimes(2);
+  });
+
+  it("取り直しが所属なしを返したら、未確定を解いて所属なしにする", async () => {
+    mockGetSession.mockResolvedValue({ data: { session } });
+    vi.mocked(fetchMyGroups)
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockResolvedValueOnce([]);
+    render(
+      <AuthProvider initialGroupId="g1">
+        <UnconfirmedConsumer />
+      </AuthProvider>,
+    );
+    await waitFor(() =>
+      expect(screen.getByText(/unconfirmed=true/)).toBeInTheDocument(),
+    );
+    act(() => {
+      window.dispatchEvent(new Event("online"));
+    });
+    await waitFor(() =>
+      expect(
+        screen.getByText("group=null;initial=none;unconfirmed=false"),
+      ).toBeInTheDocument(),
+    );
+  });
+
+  it("確定済みなら online イベントで取り直さない", async () => {
+    mockGetSession.mockResolvedValue({ data: { session } });
+    vi.mocked(fetchMyGroups).mockResolvedValue([
+      { groupId: "g1", name: "我が家", role: "owner" },
+    ]);
+    render(
+      <AuthProvider initialGroupId="g1">
+        <UnconfirmedConsumer />
+      </AuthProvider>,
+    );
+    await waitFor(() =>
+      expect(screen.getByText(/group=我が家/)).toBeInTheDocument(),
+    );
+    act(() => {
+      window.dispatchEvent(new Event("online"));
+    });
+    await flushPromises();
+    expect(fetchMyGroups).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("保存済みの在庫一覧の破棄", () => {
   const PAGE_CACHE = "pantry-stock-items-page";
   let storage: FakeCacheStorage;
