@@ -1,4 +1,6 @@
+import { stringToBase64URL } from "@supabase/ssr";
 import { act, render, screen, waitFor } from "@testing-library/react";
+import { StrictMode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { GroupInfo } from "@/types/group";
 import { AuthProvider, useAuth } from "./AuthContext";
@@ -8,12 +10,14 @@ const mockGetSession = vi.fn();
 const mockOnAuthStateChange = vi.fn();
 const mockSignInWithOAuth = vi.fn();
 const mockSignOut = vi.fn();
+const mockRefreshSession = vi.fn();
 const mockClient = {
   auth: {
     getSession: mockGetSession,
     onAuthStateChange: mockOnAuthStateChange,
     signInWithOAuth: mockSignInWithOAuth,
     signOut: mockSignOut,
+    refreshSession: mockRefreshSession,
   },
 };
 
@@ -812,5 +816,302 @@ describe("AuthContext", () => {
       // mount だけが購読する = 重複購読なし。
       expect(mockOnAuthStateChange).toHaveBeenCalledTimes(1);
     });
+  });
+});
+
+// sliding-refresh-skip-middleware design.md D5: 起動時と画面に戻ったときに、
+// 発行から有効期限の半分以上たっていれば、描画を妨げずに裏で更新する。
+describe("AuthContext: スライディング更新", () => {
+  const TTL = 172_800;
+  const START = new Date("2026-12-21T00:00:00Z");
+  const iatOf = (offsetSeconds: number) =>
+    Math.floor(START.getTime() / 1000) + offsetSeconds;
+
+  function tokenIssuedAt(offsetSeconds: number): string {
+    const iat = iatOf(offsetSeconds);
+    const payload = stringToBase64URL(JSON.stringify({ iat, exp: iat + TTL }));
+    return `h.${payload}.s`;
+  }
+
+  function sessionWith(accessToken: string) {
+    return { access_token: accessToken, user: { id: "u1" } };
+  }
+
+  const settle = () =>
+    act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+  const advance = (ms: number) =>
+    act(async () => {
+      await vi.advanceTimersByTimeAsync(ms);
+    });
+
+  function setVisibility(state: "visible" | "hidden") {
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      get: () => state,
+    });
+    document.dispatchEvent(new Event("visibilitychange"));
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(START);
+    vi.mocked(fetchMyGroups).mockResolvedValue([
+      { groupId: "g1", name: "我が家", role: "owner" },
+    ]);
+    mockRefreshSession.mockResolvedValue({ data: {}, error: null });
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      get: () => "visible",
+    });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    // biome-ignore lint/suspicious/noExplicitAny: テスト用のスタブを外す
+    delete (window as any).requestIdleCallback;
+    // biome-ignore lint/suspicious/noExplicitAny: テスト用のスタブを外す
+    delete (window as any).cancelIdleCallback;
+  });
+
+  it("(a) 半分を過ぎたトークンで起動すると、idle のあとに refreshSession が 1 回だけ呼ばれる", async () => {
+    mockGetSession.mockResolvedValue({
+      data: { session: sessionWith(tokenIssuedAt(-(TTL / 2 + 1))) },
+    });
+    renderWithAuth();
+    await settle();
+
+    expect(screen.getByText("authenticated:我が家")).toBeInTheDocument();
+    expect(mockRefreshSession).not.toHaveBeenCalled();
+
+    await advance(10_000);
+
+    expect(mockRefreshSession).toHaveBeenCalledTimes(1);
+  });
+
+  it("(a) requestIdleCallback があれば、それが発火するまで呼ばれない", async () => {
+    let idleCb: (() => void) | undefined;
+    // biome-ignore lint/suspicious/noExplicitAny: jsdom に無い API のスタブ
+    (window as any).requestIdleCallback = (cb: () => void) => {
+      idleCb = cb;
+      return 1;
+    };
+    // biome-ignore lint/suspicious/noExplicitAny: jsdom に無い API のスタブ
+    (window as any).cancelIdleCallback = vi.fn();
+    mockGetSession.mockResolvedValue({
+      data: { session: sessionWith(tokenIssuedAt(-(TTL / 2 + 1))) },
+    });
+    renderWithAuth();
+    await settle();
+    await advance(10_000);
+
+    expect(mockRefreshSession).not.toHaveBeenCalled();
+    expect(idleCb).toBeDefined();
+
+    await act(async () => {
+      idleCb?.();
+    });
+
+    expect(mockRefreshSession).toHaveBeenCalledTimes(1);
+  });
+
+  it("(b) 発行直後のトークンでは呼ばれない", async () => {
+    mockGetSession.mockResolvedValue({
+      data: { session: sessionWith(tokenIssuedAt(0)) },
+    });
+    renderWithAuth();
+    await settle();
+    await advance(10_000);
+
+    expect(mockRefreshSession).not.toHaveBeenCalled();
+  });
+
+  it("(b') iat / exp の無いトークン（exp の読めないトークン）では呼ばれない", async () => {
+    mockGetSession.mockResolvedValue({
+      data: { session: sessionWith("tok") },
+    });
+    renderWithAuth();
+    await settle();
+    await advance(10_000);
+
+    expect(mockRefreshSession).not.toHaveBeenCalled();
+  });
+
+  it("(c) 表示に戻ったとき、その時点で半分を過ぎていれば呼ばれる。hidden になっただけでは呼ばれない", async () => {
+    mockGetSession.mockResolvedValue({
+      data: { session: sessionWith(tokenIssuedAt(0)) },
+    });
+    renderWithAuth();
+    await settle();
+    await advance(10_000);
+    expect(mockRefreshSession).not.toHaveBeenCalled();
+
+    // 時間が半分を過ぎるまで経過。hidden になっただけでは呼ばれない。
+    vi.setSystemTime(new Date(START.getTime() + (TTL / 2 + 1) * 1000));
+    act(() => setVisibility("hidden"));
+    await advance(10_000);
+    expect(mockRefreshSession).not.toHaveBeenCalled();
+
+    act(() => setVisibility("visible"));
+    await advance(10_000);
+
+    expect(mockRefreshSession).toHaveBeenCalledTimes(1);
+  });
+
+  it("(c') 表示に戻ってもセッションが無ければ呼ばれない", async () => {
+    mockGetSession.mockResolvedValue({ data: { session: null } });
+    renderWithAuth();
+    await settle();
+
+    act(() => setVisibility("visible"));
+    await advance(10_000);
+
+    expect(mockRefreshSession).not.toHaveBeenCalled();
+  });
+
+  it("(d) 実行中に visibilitychange が重なっても、2 回目は呼ばれない", async () => {
+    const pending = deferred<{ data: unknown; error: null }>();
+    mockRefreshSession.mockReturnValue(pending.promise);
+    mockGetSession.mockResolvedValue({
+      data: { session: sessionWith(tokenIssuedAt(-(TTL / 2 + 1))) },
+    });
+    renderWithAuth();
+    await settle();
+    await advance(10_000);
+    expect(mockRefreshSession).toHaveBeenCalledTimes(1);
+
+    act(() => setVisibility("visible"));
+    await advance(10_000);
+
+    expect(mockRefreshSession).toHaveBeenCalledTimes(1);
+
+    // 完了後は、まだ半分を過ぎていれば（トークンが差し替わらなければ）再試行できる。
+    await act(async () => {
+      pending.resolve({ data: {}, error: null });
+    });
+    act(() => setVisibility("visible"));
+    await advance(10_000);
+
+    expect(mockRefreshSession).toHaveBeenCalledTimes(2);
+  });
+
+  it("(e) refreshSession が解決しなくても、認証済みの子要素が描画される", async () => {
+    mockRefreshSession.mockReturnValue(new Promise(() => {}));
+    mockGetSession.mockResolvedValue({
+      data: { session: sessionWith(tokenIssuedAt(-(TTL / 2 + 1))) },
+    });
+    renderWithAuth();
+    await settle();
+    await advance(10_000);
+
+    expect(mockRefreshSession).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("authenticated:我が家")).toBeInTheDocument();
+  });
+
+  it.each([
+    [
+      "エラーで解決",
+      () => Promise.resolve({ data: {}, error: new Error("x") }),
+    ],
+    ["reject", () => Promise.reject(new Error("network"))],
+  ])(
+    "(f) refreshSession が%sしても、session は残り、未処理の rejection も出ない",
+    async (_l, impl) => {
+      const unhandled = vi.fn();
+      process.on("unhandledRejection", unhandled);
+      try {
+        mockRefreshSession.mockImplementation(impl);
+        mockGetSession.mockResolvedValue({
+          data: { session: sessionWith(tokenIssuedAt(-(TTL / 2 + 1))) },
+        });
+        renderWithAuth();
+        await settle();
+        await advance(10_000);
+        // 未処理の rejection は次のタスクで通知される。
+        await act(async () => {
+          vi.useRealTimers();
+          await new Promise((r) => setTimeout(r, 10));
+        });
+
+        expect(mockRefreshSession).toHaveBeenCalledTimes(1);
+        expect(screen.getByText("authenticated:我が家")).toBeInTheDocument();
+        expect(unhandled).not.toHaveBeenCalled();
+        expect(mockPush).not.toHaveBeenCalled();
+        expect(mockReplace).not.toHaveBeenCalled();
+      } finally {
+        process.off("unhandledRejection", unhandled);
+      }
+    },
+  );
+
+  it("(g) getSession が期限切れを内部で更新して発行直後のトークンを返した場合、呼ばれない", async () => {
+    // supabase-js の getSession() は期限切れなら更新してから解決する。
+    // AuthContext が見るのは更新後（発行直後）のトークンだけ。
+    mockGetSession.mockResolvedValue({
+      data: { session: sessionWith(tokenIssuedAt(-5)) },
+    });
+    renderWithAuth();
+    await settle();
+    await advance(10_000);
+
+    expect(mockRefreshSession).not.toHaveBeenCalled();
+  });
+
+  it("(h) StrictMode の二重マウントでも、起動時の呼び出しは 1 回", async () => {
+    mockGetSession.mockResolvedValue({
+      data: { session: sessionWith(tokenIssuedAt(-(TTL / 2 + 1))) },
+    });
+    render(
+      <StrictMode>
+        <AuthProvider>
+          <TestConsumer />
+        </AuthProvider>
+      </StrictMode>,
+    );
+    await settle();
+    await advance(10_000);
+
+    expect(mockRefreshSession).toHaveBeenCalledTimes(1);
+  });
+
+  it("(i) unmount 後は visibilitychange で呼ばれず、予約済みの更新も取り消される", async () => {
+    mockGetSession.mockResolvedValue({
+      data: { session: sessionWith(tokenIssuedAt(-(TTL / 2 + 1))) },
+    });
+    const view = renderWithAuth();
+    await settle();
+    // idle の前に unmount
+    view.unmount();
+    await advance(10_000);
+    expect(mockRefreshSession).not.toHaveBeenCalled();
+
+    act(() => setVisibility("visible"));
+    await advance(10_000);
+
+    expect(mockRefreshSession).not.toHaveBeenCalled();
+  });
+
+  it("更新が成功して TOKEN_REFRESHED が届き新しいトークンに差し替わると、それ以上は更新しない", async () => {
+    let listener: ((event: string, s: unknown) => void) | undefined;
+    mockOnAuthStateChange.mockImplementation((cb) => {
+      listener = cb;
+      return { data: { subscription: { unsubscribe: vi.fn() } } };
+    });
+    mockGetSession.mockResolvedValue({
+      data: { session: sessionWith(tokenIssuedAt(-(TTL / 2 + 1))) },
+    });
+    renderWithAuth();
+    await settle();
+    await advance(10_000);
+    expect(mockRefreshSession).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      listener?.("TOKEN_REFRESHED", sessionWith(tokenIssuedAt(0)));
+    });
+    act(() => setVisibility("visible"));
+    await advance(10_000);
+
+    expect(mockRefreshSession).toHaveBeenCalledTimes(1);
   });
 });
