@@ -5,9 +5,9 @@
 
 ## 2. 実装
 
-- [ ] 2.1 `useStockItems` に `mutationError` / `dismissMutationError` を足し、5 つのハンドラを D1・D2 のとおり変える。既存の、失敗時に `error` がセットされることを確かめるテストを新しい振る舞いに合わせる
-- [ ] 2.2 `StockItemsClient` に D3 の帯を足す
-- [ ] 2.3 `npm test`・`npx tsc --noEmit`・`npm run lint`・`npm run build` が通ることを確認する
+- [x] 2.1 `useStockItems` に `mutationError` / `dismissMutationError` を足し、5 つのハンドラを D1・D2 のとおり変える。既存の、失敗時に `error` がセットされることを確かめるテストを新しい振る舞いに合わせる
+- [x] 2.2 `StockItemsClient` に D3 の帯を足す
+- [x] 2.3 `npm test`・`npx tsc --noEmit`・`npm run lint`・`npm run build` が通ることを確認する
 
 ## 3. 確認
 

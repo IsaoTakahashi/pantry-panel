@@ -40,6 +40,10 @@ type UseStockItemsReturn = {
   staleAgeMs: number | null;
   loading: boolean;
   error: string | null;
+  // 変更（切り替え・削除・画像・グループ名・グループ作成）の失敗。一覧の取得の
+  // 失敗（error）とは分け、一覧を残したまま帯で知らせる。
+  mutationError: string | null;
+  dismissMutationError: () => void;
   isModalOpen: boolean;
   urlModalOpen: boolean;
   prefill: Prefill;
@@ -100,6 +104,7 @@ export function useStockItems(
   const [staleAgeMs, setStaleAgeMs] = useState<number | null>(null);
   const [loading, setLoading] = useState(initialItems === null);
   const [error, setError] = useState<string | null>(null);
+  const [mutationError, setMutationError] = useState<string | null>(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [urlModalOpen, setUrlModalOpen] = useState(false);
   const [prefill, setPrefill] = useState<Prefill>({
@@ -519,14 +524,14 @@ export function useStockItems(
         effectiveGroupId,
       );
       await applyMutation((prev) => replaceStockItem(prev, updated));
-      setError(null);
-    } catch (err) {
+      setMutationError(null);
+    } catch {
       setItems((prev) =>
         prev.map((i) =>
           i.id === item.id ? { ...i, wantToBuy: item.wantToBuy } : i,
         ),
       );
-      setError(err instanceof Error ? err.message : "操作に失敗しました");
+      setMutationError("買いたいの切り替えに失敗しました");
     }
   };
 
@@ -550,10 +555,10 @@ export function useStockItems(
       await applyMutation((prev) =>
         removeStockItem(prev, confirmDeleteItem.id),
       );
-      setError(null);
-    } catch (err) {
+      setMutationError(null);
+    } catch {
       setConfirmDeleteItem(null);
-      setError(err instanceof Error ? err.message : "操作に失敗しました");
+      setMutationError("削除できませんでした");
     }
   };
 
@@ -580,9 +585,9 @@ export function useStockItems(
       );
       setImageEditingItem(null);
       await applyMutation((prev) => replaceStockItem(prev, updated));
-      setError(null);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "操作に失敗しました");
+      setMutationError(null);
+    } catch {
+      setMutationError("画像を変更できませんでした");
     }
   };
 
@@ -594,9 +599,9 @@ export function useStockItems(
     try {
       await updateGroupName(groupId, name, accessToken, effectiveGroupId);
       await refreshGroup();
-      setError(null);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "操作に失敗しました");
+      setMutationError(null);
+    } catch {
+      setMutationError("グループ名を変更できませんでした");
     }
   };
 
@@ -605,10 +610,14 @@ export function useStockItems(
     try {
       await createGroup(name, accessToken);
       await refreshGroup();
-      setError(null);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "操作に失敗しました");
+      setMutationError(null);
+    } catch {
+      setMutationError("グループを作成できませんでした");
     }
+  };
+
+  const dismissMutationError = (): void => {
+    setMutationError(null);
   };
 
   const handleCloseCreateModal = (): void => {
@@ -640,6 +649,8 @@ export function useStockItems(
     staleAgeMs: snapshotDiscarded ? null : staleAgeMs,
     loading: loading || snapshotDiscarded,
     error,
+    mutationError,
+    dismissMutationError,
     isModalOpen,
     urlModalOpen,
     prefill,

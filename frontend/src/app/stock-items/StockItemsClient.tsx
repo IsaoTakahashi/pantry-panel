@@ -3,7 +3,7 @@
 import { AnimatePresence, m } from "framer-motion";
 import dynamic from "next/dynamic";
 import { useMemo, useState } from "react";
-import { MdLink, MdLogout } from "react-icons/md";
+import { MdClose, MdLink, MdLogout } from "react-icons/md";
 import AuthGuard from "@/components/AuthGuard";
 import FilterBar from "@/components/FilterBar";
 import GroupSwitcher from "@/components/GroupSwitcher";
@@ -71,6 +71,8 @@ export default function StockItemsClient({
     staleAgeMs,
     loading,
     error,
+    mutationError,
+    dismissMutationError,
     isModalOpen,
     urlModalOpen,
     prefill,
@@ -208,6 +210,22 @@ export default function StockItemsClient({
             </p>
           ) : (
             <>
+              {mutationError && (
+                <div
+                  role="alert"
+                  className="mb-4 flex items-center justify-between gap-2 rounded-xl bg-red-50 px-4 py-2 text-red-600"
+                >
+                  <span>{mutationError}</span>
+                  <button
+                    type="button"
+                    onClick={dismissMutationError}
+                    aria-label="エラーを閉じる"
+                    className="shrink-0 rounded-full p-1 hover:bg-red-100"
+                  >
+                    <MdClose aria-hidden size={20} />
+                  </button>
+                </div>
+              )}
               <div className="mb-4 flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
                 <FilterBar
                   value={filter}
