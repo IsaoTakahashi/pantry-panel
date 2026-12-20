@@ -45,6 +45,49 @@ go run .
 
 `002_enable_realtime_stock_items.sql` と `003_stock_items_rls.sql` は Supabase 固有の機能（`supabase_realtime` publication / `anon` ロール）を使用する。local postgres や CI postgres には存在しないため、`DO $$ IF EXISTS ... END $$` ガードで安全に skip されるよう実装済み。Supabase 上では条件が真になり通常通り適用される。
 
+## 実ユーザー計測（render_timings）の運用
+
+`/stock-items` の初回表示時間（`first-contentful-paint` と Navigation Timing）を実ユーザーから集める（Issue #363）。値はすべて `performance.timeOrigin`（アクセス時刻）からの整数ミリ秒。ユーザー・グループ・IP・UA・URL は保存しない。
+
+### マイグレーションの適用
+
+`backend/db/migrations/012_create_render_timings.sql` を Supabase の SQL Editor で実行する。**PR をマージする前に**適用する（未適用のままマージすると insert が失敗して 500 になる。画面には影響しないが、データが貯まらない）。
+
+適用後の確認:
+
+```sql
+SELECT relrowsecurity FROM pg_class WHERE relname = 'render_timings'; -- true であること
+```
+
+### 集計クエリ
+
+デバイス区分・PWA・Service Worker の有無ごとの p50 / p75 / 件数（期間は `created_at` で絞る）:
+
+```sql
+SELECT
+  device_class,
+  is_standalone,
+  sw_controlled,
+  count(*)                                                      AS n,
+  percentile_cont(0.5)  WITHIN GROUP (ORDER BY fcp_ms)          AS fcp_p50_ms,
+  percentile_cont(0.75) WITHIN GROUP (ORDER BY fcp_ms)          AS fcp_p75_ms,
+  percentile_cont(0.5)  WITHIN GROUP (ORDER BY response_start_ms) AS ttfb_p50_ms,
+  percentile_cont(0.75) WITHIN GROUP (ORDER BY response_start_ms) AS ttfb_p75_ms
+FROM render_timings
+WHERE created_at >= timestamptz '2026-12-21 00:00:00+09'
+  AND created_at <  timestamptz '2027-01-01 00:00:00+09'
+GROUP BY device_class, is_standalone, sw_controlled
+ORDER BY device_class, is_standalone, sw_controlled;
+```
+
+読み方:
+
+- `fcp_*` は「アクセスから最初の描画まで」。在庫は SSR で初期 HTML に入っているので、在庫が見えた瞬間にほぼ一致する。ただしヘッダーなど在庫以外の描画も拾うため、絶対値より **同じ定義での前後比較**に使う
+- `ttfb_*`（`response_start_ms`）は、サーバーの応答が届き始めるまで。`fcp - ttfb` が大きければクライアント側（JS・CSS・描画）が遅い
+- `response_start_ms` が 0 のロード（Service Worker の応答、bfcache 復元など）は送られず、集計に入らない。そのため `sw_controlled = true` の件数は実際より少なくなりやすい
+- 件数が少ないうちは p75 が不安定。目安として 1 グループあたり数十件以上たまってから比べる
+- 計測の定義（起点・終点・送信条件）は `openspec/specs/render-timing-rum/spec.md` を参照
+
 ## Backend 本番デプロイ（Lambda + LWA）の概要
 
 main への push で **`.github/workflows/deploy-backend.yml`** が自動実行され、ECR build/push → Lambda update-function-code → smoke test まで実施される（Phase 2.5d）。手動操作は通常不要。

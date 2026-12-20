@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { defineConfig } from "@playwright/test";
+import { defineConfig, devices } from "@playwright/test";
 
 const envFile = path.join(__dirname, ".env.e2e");
 if (fs.existsSync(envFile)) {
@@ -74,6 +74,20 @@ export default defineConfig({
         serviceWorkers: "block",
       },
       testIgnore: /service-worker\.spec\.ts$/,
+    },
+    {
+      // Safari（iPhone PWA）が主対象の計測なので、WebKit でだけ確認したいテストを流す。
+      // Chromium 側は上の mock プロジェクトが同じ spec を実行する。
+      name: "mock-webkit",
+      retries: 1,
+      use: {
+        ...devices["Desktop Safari"],
+        contextOptions: { reducedMotion: "reduce" },
+        storageState: ".auth/user.json",
+        baseURL: "http://localhost:3000",
+        serviceWorkers: "block",
+      },
+      testMatch: /render-timing\.spec\.ts$/,
     },
     {
       name: "sw",
