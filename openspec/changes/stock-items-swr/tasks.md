@@ -28,7 +28,8 @@
 
 ## 6. 破棄の呼び出し
 
-- [ ] 6.1 `AuthContext` の `signOut`（Supabase のサインアウトより前）と `switchGroup`、ログイン成功時、`/auth/clear-session` へ移る前で `clearStockItemsPageCache()` を呼ぶ。各経路で呼ばれる単体テストが通ることを確認する
+- [ ] 6.1 `AuthContext` の `signOut`（Supabase のサインアウトより前）と `switchGroup`、ログインの開始時（OAuth へ移る前）、グループ参加の成功時、`/auth/clear-session` へ移る前で `clearStockItemsPageCache()` を呼ぶ。各経路で保存済みの一覧が消える単体テストが通ることを確認する
+- [ ] 6.2 破棄より前に始まった裏の取り直しは保存しない（design D7）。破棄の後に古い取り直しが完了しても保存されない単体テストが通ることを確認する
 
 ## 7. 結合確認
 

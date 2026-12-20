@@ -41,9 +41,14 @@ Serwist 標準の `StaleWhileRevalidate` を使う。navigation preload の応�
 
 代替案: 応答ヘッダーで印を付ける。App Router の page からはヘッダーを付けられず、middleware で付けると在庫の有無が分からないので採らない。
 
-### D3. 裏の取り直しがログイン画面・グループなし画面への転送なら、保存済みエントリを消す
+### D3. 裏の取り直しが拒否による転送なら、保存済みエントリを消す
 
-同じ `cacheWillUpdate`（または `fetchDidSucceed`）で、本文が `/login` か `/no-group` への `NEXT_REDIRECT` だったら `pantry-stock-items-page` のエントリを削除する。画面の移動は D5 の API 拒否で行う。SW から画面へのメッセージは使わない（同じ状況で画面側の API 取得も 401/403 になるため、移動の契機は 1 つで足りる）。
+同じ `cacheWillUpdate` で、次のどれかなら保存せず、`pantry-stock-items-page` のエントリを削除する。
+
+- 本文が `/auth/clear-session`・`/login`・`/no-group` への `NEXT_REDIRECT`（実際の SSR の転送先は `/auth/clear-session`）
+- opaqueredirect（status 0）。middleware の `/login` への 307 はこの形で SW に届く
+
+自前の `cacheWillUpdate` を付けると Serwist 標準の「200 と status 0 を保存する」プラグインは外れるので、status 0 は明示的に拒否する。画面の移動は D5 の API 拒否で行う。SW から画面へのメッセージは使わない（同じ状況で画面側の API 取得も 401/403 になるため、移動の契機は 1 つで足りる）。`/no-group` へはサーバーではなく AuthGuard が画面側で移すので、その経路は D5 の 403 で拾う。
 
 ### D4. 描画時刻を SSR で埋め込み、hydration 後に古さを判定する
 
@@ -71,15 +76,18 @@ Serwist 標準の `StaleWhileRevalidate` を使う。navigation preload の応�
 
 代替案: SUBSCRIBED の再取得を古い表示の間だけ抑止する。Realtime 側に画面の状態を持ち込むことになり、抑止の解除漏れで取りこぼしが起きうるので採らない。
 
-### D7. 破棄は画面から `caches.delete` を呼ぶ 1 つの関数にまとめる
+### D7. 破棄は画面から `caches.delete` を呼ぶ 1 つの関数にまとめ、破棄より前に始まった取り直しは書き戻さない
 
 `clearStockItemsPageCache()`（`caches` がない環境では何もしない）を用意し、次の場所から呼ぶ:
 
 - `AuthContext` の `signOut`（Supabase のサインアウトより前に await する）
 - `AuthContext` の `switchGroup`（グループ cookie の更新と同時）
-- ログイン成功時（別ユーザーのログインに備え、ユーザーが変わったかに関係なく消す）
-- `/auth/clear-session` へ移る前（画面側で呼べる経路のみ。サーバー側の route だけで終わる経路は D5 の拒否で拾う）
+- ログインの開始時（`signInWithGoogle` で OAuth へ移る前）。ログイン成功後では遅い。OAuth 後は `/auth/callback` から `/stock-items` へ直接移り、そのナビゲーションに SW が保存済み HTML で即答するため
+- グループへの参加の成功時（`/join` から別のグループに入ると、保存済みの一覧が前のグループのままになるため）
+- `/auth/clear-session` へ移る前（画面側で呼べる経路のみ。サーバー側の route だけで終わる経路は D3 と D5 で拾う）
 - D3（SW 内）と D5
+
+破棄の直前に始まっていた裏の取り直しが、破棄の後に前のユーザー・前のグループの HTML を書き戻すと、アンチゴール（前のユーザー・グループの在庫が一瞬でも出る）に反する。これを防ぐため、`clearStockItemsPageCache()` は消去の時刻を端末内に記録し（例: 別のキャッシュ `pantry-stock-items-meta` に `clearedAt`）、SW は取り直しの開始時刻（SW の時計、`requestWillFetch` などで記録）がそれより前なら保存しない。どちらも同じ端末の時計なので、ずれの問題はない。記録の方法は builder に任せるが、この不変条件（破棄より前に始まった取り直しは保存しない）をテストで固定する。
 
 代替案: `Clear-Site-Data: "cache"` ヘッダー。precache と静的アセットのキャッシュまで消え、次回の表示が遅くなるので採らない。SW へのメッセージ: SW の制御前や更新中に届かない場合があるので採らない。
 
