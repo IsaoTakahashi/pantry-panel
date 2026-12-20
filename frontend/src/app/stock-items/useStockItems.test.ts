@@ -791,5 +791,39 @@ describe("useStockItems", () => {
         expect(fetchStockItems).toHaveBeenCalledTimes(callsBefore + 1);
       });
     });
+
+    // Issue #338 / #360 design.md D6: 取得はすべて 1 本の順序で扱い、後に始めた
+    // 取得の結果だけを残す。古い在庫の表示中はマウント時の取得と SUBSCRIBED の
+    // 再取得がほぼ同時に走るため、ここが崩れると古い応答で一覧が戻る。
+    it("最初の取得の応答が Realtime の再取得より遅れて届いても、後に始めた再取得の結果が残る", async () => {
+      const newerItems = [mockItems[1]];
+      const initial = deferred<typeof mockItems>();
+      const refetch = deferred<typeof mockItems>();
+      vi.mocked(fetchStockItems)
+        .mockReturnValueOnce(initial.promise)
+        .mockReturnValueOnce(refetch.promise);
+
+      let captureOnChange: (() => void) | undefined;
+      vi.mocked(useStockItemsRealtime).mockImplementation((cb) => {
+        captureOnChange = cb;
+      });
+
+      const { result } = renderHook(() => useStockItems(...defaultArgs));
+      await waitFor(() => expect(fetchStockItems).toHaveBeenCalledTimes(1));
+
+      act(() => {
+        captureOnChange?.();
+      });
+      expect(fetchStockItems).toHaveBeenCalledTimes(2);
+
+      await act(async () => {
+        refetch.resolve(newerItems);
+      });
+      await act(async () => {
+        initial.resolve(mockItems);
+      });
+
+      expect(result.current.items).toEqual(newerItems);
+    });
   });
 });

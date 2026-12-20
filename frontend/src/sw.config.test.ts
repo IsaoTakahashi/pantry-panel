@@ -74,6 +74,28 @@ describe("Service Worker source guards", () => {
     });
   });
 
+  // Issue #360: sw project の E2E は CI で走らないため、/stock-items 専用規則の
+  // 存在と順序をここでも固定する（挙動は e2e/service-worker.spec.ts と
+  // src/lib/stockItemsPageCache.test.ts で確かめる）。
+  describe("Issue #360 guard: /stock-items documents use StaleWhileRevalidate", () => {
+    it("sw.ts routes /stock-items documents through StaleWhileRevalidate with the pantry-stock-items-page cache", () => {
+      expect(swSource).toMatch(/["']\/stock-items["']/);
+      expect(swSource).toMatch(/new\s+StaleWhileRevalidate\(/);
+      expect(swSource).toMatch(
+        /STOCK_ITEMS_PAGE_CACHE|["']pantry-stock-items-page["']/,
+      );
+      expect(swSource).toMatch(/stockItemsPageCachePlugin/);
+    });
+
+    it("the /stock-items rule comes before the catch-all document NetworkFirst rule", () => {
+      const swrIndex = swSource.search(/new\s+StaleWhileRevalidate\(/);
+      const networkFirstIndex = swSource.search(/new\s+NetworkFirst\(/);
+      expect(swrIndex).toBeGreaterThan(-1);
+      expect(networkFirstIndex).toBeGreaterThan(-1);
+      expect(swrIndex).toBeLessThan(networkFirstIndex);
+    });
+  });
+
   describe("S-8 guard: navigation preload + document network timeout", () => {
     it("sw.ts enables navigationPreload on the Serwist constructor", () => {
       // navigationPreload lets the browser start the document fetch in parallel

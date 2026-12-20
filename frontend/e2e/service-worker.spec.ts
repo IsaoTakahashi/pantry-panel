@@ -216,4 +216,109 @@ test.describe("Service Worker", () => {
     }, targetPath);
     expect(status).toBe(200);
   });
+
+  // Issue #360: /stock-items の HTML は StaleWhileRevalidate。sw project は認証
+  // を持たないので、保存済みの一覧を CacheStorage に直接置いて確かめる（S-8 と
+  // 同じ手法）。未ログインの裏の取り直しは middleware の 307 → /login になり、
+  // SW には opaqueredirect として届く。これは「拒否」なので保存済みの一覧は
+  // 上書きされずに消える。認証付きで在庫が保存される経路は単体テスト
+  // （src/lib/stockItemsPageCache.test.ts）、tasks 7.2 の手動確認、8.1 の本番計測で見る。
+  test.describe("Issue #360: /stock-items stale-while-revalidate", () => {
+    const PAGE_CACHE = "pantry-stock-items-page"; // must match sw.ts
+    const PLANTED_MARKER = "planted-stock-items-v1";
+
+    async function waitForController(page: import("@playwright/test").Page) {
+      await page.goto("/health");
+      await page.evaluate(async () => {
+        await navigator.serviceWorker.ready;
+        while (!navigator.serviceWorker.controller) {
+          await new Promise((r) => setTimeout(r, 50));
+        }
+      });
+    }
+
+    async function plantStockItems(page: import("@playwright/test").Page) {
+      await page.evaluate(
+        async ([cacheName, marker]) => {
+          const cache = await caches.open(cacheName);
+          const url = new URL("/stock-items", location.origin).toString();
+          await cache.put(
+            new Request(url),
+            new Response(
+              `<!doctype html><html><body><main id="planted" data-stock-snapshot-at="1">${marker}</main></body></html>`,
+              { headers: { "content-type": "text/html; charset=utf-8" } },
+            ),
+          );
+        },
+        [PAGE_CACHE, PLANTED_MARKER] as const,
+      );
+    }
+
+    test("保存済みの /stock-items はネットワークを待たずに保存済みの HTML で表示される", async ({
+      page,
+    }) => {
+      await waitForController(page);
+      await plantStockItems(page);
+
+      await page.goto("/stock-items");
+
+      // NetworkFirst なら middleware の転送で /login に着き、#planted は出ない
+      await expect(page.locator("#planted")).toHaveText(PLANTED_MARKER);
+      expect(new URL(page.url()).pathname).toBe("/stock-items");
+    });
+
+    test("裏の取り直しがログイン画面への転送なら、保存済みの一覧は上書きされずに消える", async ({
+      page,
+    }) => {
+      await waitForController(page);
+      await plantStockItems(page);
+
+      await page.goto("/stock-items");
+      await expect(page.locator("#planted")).toBeVisible();
+
+      const remaining = await page.evaluate(async (cacheName) => {
+        const url = new URL("/stock-items", location.origin).toString();
+        const deadline = Date.now() + 10_000;
+        while (Date.now() < deadline) {
+          const cache = await caches.open(cacheName);
+          const match = await cache.match(url);
+          if (!match) return null;
+          await new Promise((r) => setTimeout(r, 100));
+        }
+        const cache = await caches.open(cacheName);
+        const match = await cache.match(url);
+        return match ? await match.text() : null;
+      }, PAGE_CACHE);
+      expect(remaining).toBeNull();
+    });
+
+    test("オフラインでも保存済みの /stock-items が表示される", async ({
+      page,
+      context,
+    }) => {
+      await waitForController(page);
+      await plantStockItems(page);
+
+      await context.setOffline(true);
+      try {
+        await page.goto("/stock-items");
+        await expect(page.locator("#planted")).toHaveText(PLANTED_MARKER);
+      } finally {
+        await context.setOffline(false);
+      }
+    });
+
+    test("/stock-items 以外の HTML は /stock-items 用の保存先に入らない", async ({
+      page,
+    }) => {
+      await waitForController(page);
+      await page.goto("/health");
+
+      const keys = await page.evaluate(async (cacheName) => {
+        const cache = await caches.open(cacheName);
+        return (await cache.keys()).map((r) => new URL(r.url).pathname);
+      }, PAGE_CACHE);
+      expect(keys).not.toContain("/health");
+    });
+  });
 });

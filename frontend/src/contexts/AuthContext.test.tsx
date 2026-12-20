@@ -36,6 +36,10 @@ import {
 } from "@/lib/activeGroupCookie";
 import { fetchMyGroups } from "@/lib/authApi";
 import { getSupabaseClient } from "@/lib/supabaseClient";
+import {
+  createFakeCacheStorageWithSavedStockItems,
+  type FakeCacheStorage,
+} from "@/test-utils/fakeCacheStorage";
 
 const mockPush = vi.fn();
 const mockReplace = vi.fn();
@@ -812,5 +816,120 @@ describe("AuthContext", () => {
       // mount だけが購読する = 重複購読なし。
       expect(mockOnAuthStateChange).toHaveBeenCalledTimes(1);
     });
+  });
+});
+
+// Issue #360: Service Worker が保存した /stock-items の HTML を、前のユーザー・
+// 前のグループの在庫が出ないよう、サインアウト・グループ切り替え・ログイン開始で
+// 消す。ログインは /auth/callback（サーバー）から /stock-items へ直接移り、その
+// ナビゲーションを SW が保存済み HTML で即答するため、消すのは OAuth へ出る前
+// でなければ間に合わない。
+describe("保存済みの在庫一覧の破棄", () => {
+  const PAGE_CACHE = "pantry-stock-items-page";
+  let storage: FakeCacheStorage;
+  let deletedAt: number | undefined;
+
+  beforeEach(async () => {
+    storage = await createFakeCacheStorageWithSavedStockItems();
+    deletedAt = undefined;
+    // 消えた瞬間を記録し、Supabase 呼び出しとの前後を比べる
+    const originalDelete = storage.delete.bind(storage);
+    storage.delete = async (name: string) => {
+      if (name === PAGE_CACHE) deletedAt ??= performance.now();
+      return originalDelete(name);
+    };
+    const page = await storage.open(PAGE_CACHE);
+    const originalEntryDelete = page.delete.bind(page);
+    page.delete = async (request) => {
+      deletedAt ??= performance.now();
+      return originalEntryDelete(request);
+    };
+    vi.stubGlobal("caches", storage);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  async function renderSignedIn(groups: GroupInfo[]) {
+    const session = { access_token: "tok", user: { id: "u1" } };
+    mockGetSession.mockResolvedValue({ data: { session } });
+    vi.mocked(fetchMyGroups).mockResolvedValue(groups);
+    let captured: InitialGroupCaptureHandle | null = null;
+    render(
+      <AuthProvider>
+        <InitialGroupCapture onReady={(h) => (captured = h)} />
+      </AuthProvider>,
+    );
+    await waitFor(() =>
+      expect(
+        (captured as InitialGroupCaptureHandle | null)?.groups.length,
+      ).toBe(groups.length),
+    );
+    return () => captured as InitialGroupCaptureHandle | null;
+  }
+
+  it("サインアウトすると、Supabase のサインアウトより前に保存済みの一覧が消える", async () => {
+    let supabaseSignOutAt: number | undefined;
+    mockSignOut.mockImplementation(async () => {
+      supabaseSignOutAt = performance.now();
+      return { error: null };
+    });
+    const handle = await renderSignedIn([
+      { groupId: "g1", name: "我が家", role: "owner" },
+    ]);
+
+    await act(async () => {
+      await handle()?.signOut();
+    });
+
+    expect(storage.hasEntry(PAGE_CACHE, "/stock-items")).toBe(false);
+    expect(storage.hasEntry("pantry-static-assets", "/icon-192.png")).toBe(
+      true,
+    );
+    expect(deletedAt).toBeDefined();
+    expect(supabaseSignOutAt).toBeDefined();
+    expect(deletedAt as number).toBeLessThanOrEqual(
+      supabaseSignOutAt as number,
+    );
+  });
+
+  it("グループを切り替えると、保存済みの一覧が消える", async () => {
+    const handle = await renderSignedIn([
+      { groupId: "g1", name: "我が家", role: "owner" },
+      { groupId: "g2", name: "実家", role: "member" },
+    ]);
+
+    act(() => {
+      handle()?.switchGroup("g2");
+    });
+
+    await waitFor(() => {
+      expect(storage.hasEntry(PAGE_CACHE, "/stock-items")).toBe(false);
+    });
+  });
+
+  it("Google ログインを始めると、OAuth へ移る前に保存済みの一覧が消える", async () => {
+    mockGetSession.mockResolvedValue({ data: { session: null } });
+    let oauthStartedAt: number | undefined;
+    mockSignInWithOAuth.mockImplementation(async () => {
+      oauthStartedAt = performance.now();
+      return { data: {}, error: null };
+    });
+    let captured: SignInCaptureHandle | null = null;
+    render(
+      <AuthProvider>
+        <SignInCapture onReady={(h) => (captured = h)} />
+      </AuthProvider>,
+    );
+
+    await act(async () => {
+      await (captured as SignInCaptureHandle | null)?.signInWithGoogle();
+    });
+
+    expect(storage.hasEntry(PAGE_CACHE, "/stock-items")).toBe(false);
+    expect(deletedAt).toBeDefined();
+    expect(oauthStartedAt).toBeDefined();
+    expect(deletedAt as number).toBeLessThanOrEqual(oauthStartedAt as number);
   });
 });
