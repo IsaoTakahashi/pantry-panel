@@ -157,6 +157,18 @@ describe("拒否された最新の取得: 403", () => {
   });
 });
 
+describe("拒否が確定したあとの一覧", () => {
+  it("403 で拒否が確定したら、所属の取り直しが失敗しても（グループが変わらなくても）一覧は空で印もない", async () => {
+    vi.mocked(fetchStockItems).mockRejectedValueOnce(new HttpError(403));
+    const { result, onAccessDenied } = renderStale();
+
+    await waitFor(() => expect(onAccessDenied).toHaveBeenCalledWith(403));
+
+    expect(result.current.items).toEqual([]);
+    expect(result.current.staleAgeMs).toBeNull();
+  });
+});
+
 describe("拒否された最新の取得: 401", () => {
   it("トークンを更新して新しいトークンで 1 回取り直し、通れば置き換えて印を消す。サインアウトしない", async () => {
     vi.mocked(fetchStockItems)

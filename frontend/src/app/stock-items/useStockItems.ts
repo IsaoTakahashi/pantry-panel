@@ -212,7 +212,10 @@ export function useStockItems(
       if (groupId !== effectiveGroupIdRef.current) return;
       if (!isAccessDenied(rejection)) return;
       // 拒否が確定したら古い表示の取り直しを止め、同じ消去・通知を繰り返さない。
+      // 一覧も空にする。後続の所属の取り直しが失敗しても、拒否されたグループの
+      // 一覧が印なしで「最新」に見えて残らないようにする（401 も同じ扱い）。
       staleActiveRef.current = false;
+      setItems([]);
       setStaleAgeMs(null);
       await clearStockItemsPageCache();
       onAccessDeniedRef.current?.(rejection.status);
