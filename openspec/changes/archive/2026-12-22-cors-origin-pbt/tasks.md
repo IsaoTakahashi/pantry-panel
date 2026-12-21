@@ -17,4 +17,4 @@
 
 - [x] 4.1 `main.go` を一時的に壊して（proposal.md のミューテーション表の全種類を 1 つずつ）、表どおりにプロパティが失敗する／しないことを確認し、元に戻す（変更はコミットしない）。PR に確認結果を記載する
 - [x] 4.2 `go test -run Property -v ./` の実行時間が数秒以内であることを確認する
-- [ ] 4.3 `golangci-lint run`・`go test ./...` がローカルで通り、push 後に `gh pr checks --watch` で CI が通ることを確認する
+- [x] 4.3 `golangci-lint run`・`go test ./...` がローカルで通り、push 後に `gh pr checks --watch` で CI が通ることを確認する
