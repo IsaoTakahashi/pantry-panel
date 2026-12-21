@@ -95,10 +95,7 @@ async function deleteStockItem(
 }
 
 export type ExtractFromUrlErrorKind =
-  | "badRequest"
-  | "extractionFailed"
-  | "fetchFailed"
-  | "unknown";
+  "badRequest" | "extractionFailed" | "fetchFailed" | "unknown";
 
 export class ExtractFromUrlError extends Error {
   kind: ExtractFromUrlErrorKind;
@@ -262,10 +259,7 @@ async function extractFromUrlStream(
 }
 
 export type ImageSearchErrorKind =
-  | "quota"
-  | "upstream"
-  | "unavailable"
-  | "unknown";
+  "quota" | "upstream" | "unavailable" | "unknown";
 
 export class ImageSearchError extends Error {
   kind: ImageSearchErrorKind;
