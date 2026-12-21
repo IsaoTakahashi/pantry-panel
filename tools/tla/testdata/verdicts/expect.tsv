@@ -1,0 +1,4 @@
+# Fixture: every verdict matches, no drift (exit 0).
+Pass	pass
+SafetyFail	fail
+LivenessFail	fail

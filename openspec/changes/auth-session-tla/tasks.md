@@ -1,9 +1,9 @@
 ## 1. 共通の実行基盤（tools/tla）
 
-- [ ] 1.1 `tools/tla/testdata/` に自己テスト用のモデルを置く（性質が成り立つもの、反例が出るもの、構文エラー）。各ディレクトリに `expect.tsv` と `covered.tsv` を置く
-- [ ] 1.2 `tools/tla/test.sh` を書く。判定（pass / fail / error）、終了コード（0 / 1 / 2 / 3）、ハッシュのずれ、ファイルの欠落、`formal.yml` の paths が各モデルの `covered.tsv` を含むことを確かめる。この時点では失敗することを確認する
-- [ ] 1.3 `tools/tla/check.sh` を書く。jar の取得とハッシュ確認（tla2tools 1.7.4）、`mise exec` の java で設定ごとに TLC を実行、判定と期待の照合、`covered.tsv` のハッシュ照合、`--rehash`
-- [ ] 1.4 `tools/tla/test.sh` が通ることを確認する
+- [x] 1.1 `tools/tla/testdata/` に自己テスト用のモデルを置く（性質が成り立つもの、反例が出るもの、構文エラー）。各ディレクトリに `expect.tsv` と `covered.tsv` を置く
+- [x] 1.2 `tools/tla/test.sh` を書く。判定（pass / fail / error）、終了コード（0 / 1 / 2 / 3）、ハッシュのずれ、ファイルの欠落、`formal.yml` の paths が各モデルの `covered.tsv` を含むことを確かめる。この時点では失敗することを確認する
+- [x] 1.3 `tools/tla/check.sh` を書く。jar の取得とハッシュ確認（tla2tools 1.7.4）、`mise exec` の java で設定ごとに TLC を実行、判定と期待の照合、`covered.tsv` のハッシュ照合、`--rehash`
+- [x] 1.4 `tools/tla/test.sh` が通ることを確認する
 
 ## 2. 認証・ログアウトのモデル（tools/auth-session）
 

@@ -1,0 +1,7 @@
+# Fixture for tools/tla/test.sh: the paths filter leaves out
+# tools/tla/testdata/verdicts/impl.txt, which verdicts/covered.tsv lists.
+on:
+  pull_request:
+    paths:
+      - 'tools/auth-session/**'
+      - '.github/workflows/formal.yml'
