@@ -14,15 +14,18 @@ import (
 // patterns are limited to prefix + "*" + suffix and judged by wildRef, exact
 // patterns by strings.EqualFold. Generators are ASCII only (design.md 3.).
 
-// Distribution (rapid default 100 trials per property; minimum count per class
-// over 30 runs): empty fill 8, fixed part differs only in case 98, uppercase in
+// Distribution (rapid default 100 trials per property). Minimum count per class
+// over 30 runs: empty fill 6, origin fixed part has uppercase 99, uppercase in
 // pattern 68, production pattern matches 10 / rejects 13, rejected only because
-// of a dot 100, case-only difference matches 96, true prefix rejected 18, delete
-// rejected 13, replace rejected 17, only a later pattern matches 12, each B-4
-// replacement kind 11 (question removed) to 19, unmatched ( 13, unmatched [ 13,
-// ^ inside 8, $ inside 7, backslash and letter 19, whitespace-padded element 88,
-// empty element 88, space inside an element 11, empty input 34, non-empty
-// all-empty input 42.
+// of a dot 100, origin has uppercase and differs only in case 96, true prefix
+// rejected 18, delete rejected 13, replace rejected 17, only a later pattern
+// matches 11, each B-4 replacement kind 11 (question removed) to 19, unmatched (
+// 13, unmatched [ 13, ^ inside 7, $ inside 7, backslash and letter 19,
+// whitespace-padded element 88, empty element 88, space inside an element 11,
+// empty input 34, non-empty all-empty input 42. A review measured 500 runs and
+// found lower minima for rare classes: ^ inside 4, $ inside 5, only a later
+// pattern matches 5, empty fill 7. All stay above zero, but they are the classes
+// closest to the edge.
 
 const (
 	prodPrefix = "https://pantry-panel-"
@@ -79,10 +82,7 @@ func (p originPat) str() string {
 
 // assemble builds an origin that has the pattern's fixed parts around fill.
 func (p originPat) assemble(fill string) string {
-	if !p.wild {
-		fill = ""
-	}
-	return p.prefix + fill + p.suffix
+	return p.prefix + p.fillOrNone(fill) + p.suffix
 }
 
 func (p originPat) ref(origin string) bool {
@@ -229,6 +229,26 @@ func drawNearExact(t *rapid.T, s string, withCase bool) (origin, kind string) {
 
 // B-1: "*" never crosses ".".
 
+// wildRef must not slice with a negative range when prefix and suffix overlap
+// in origin.
+func TestWildRefOverlappingAffixes(t *testing.T) {
+	cases := []struct {
+		prefix, suffix, origin string
+		want                   bool
+	}{
+		{"https://a", "a.b", "https://a.b", false},
+		{"https://a", "a.b", "https://aa.b", true},
+		{"https://a", "a.b", "https://a", false},
+		{"ab", "ba", "aba", false},
+		{"ab", "ba", "abba", true},
+	}
+	for _, c := range cases {
+		if got := wildRef(c.prefix, c.suffix, c.origin); got != c.want {
+			t.Errorf("wildRef(%q, %q, %q) = %v, want %v", c.prefix, c.suffix, c.origin, got, c.want)
+		}
+	}
+}
+
 func TestPropertyWildcardMatchesReference(t *testing.T) {
 	rapid.Check(t, func(t *rapid.T) {
 		p := drawOriginPat(t, true, portAny)
@@ -240,7 +260,7 @@ func TestPropertyWildcardMatchesReference(t *testing.T) {
 			origin = p.assemble(drawDotted(t, noDotFillGen.Draw(t, "fill")))
 		case 2:
 			origin = randomStrGen.Draw(t, "random")
-		default: // truncations exercise the overlapping prefix/suffix case
+		default: // truncated prefix+suffix; overlap is pinned in TestWildRefOverlappingAffixes
 			s := p.prefix + p.suffix
 			origin = s[:rapid.IntRange(0, len(s)).Draw(t, "cut")]
 		}
@@ -267,7 +287,8 @@ func TestPropertyWildcardMatchesWithoutDotFill(t *testing.T) {
 			t.Fatalf("pattern %q should match %q", p.str(), origin)
 		}
 		c.add("empty fill", fill == "" && ref)
-		c.add("fixed part differs only in case", (prefix != p.prefix || suffix != p.suffix) && ref)
+		// uppercase in the origin's fixed part only: reaches the origin ToLower branch
+		c.add("origin fixed part has uppercase", (strings.ToLower(prefix) != prefix || strings.ToLower(suffix) != suffix) && ref)
 		c.add("uppercase in pattern", p.str() != strings.ToLower(p.str()) && ref)
 		c.add("production pattern matches", p.prod && ref)
 	})
@@ -305,7 +326,7 @@ func TestPropertyExactMatchesCaseInsensitively(t *testing.T) {
 		if !mustMatcher(t, p.str())(origin) {
 			t.Fatalf("pattern %q should match %q", p.str(), origin)
 		}
-		c.add("case-only difference matches", origin != p.str() && strings.EqualFold(p.str(), origin))
+		c.add("origin has uppercase and differs only in case", strings.ToLower(origin) != origin && origin != p.str() && strings.EqualFold(p.str(), origin))
 		c.add("uppercase in pattern", p.str() != strings.ToLower(p.str()))
 	})
 	c.require(t)
@@ -382,11 +403,7 @@ func TestPropertyRejectsSchemePortAndAffixChanges(t *testing.T) {
 	}
 	for _, k := range kinds {
 		for _, wild := range []bool{false, true} {
-			name := k.name + "/exact"
-			if wild {
-				name = k.name + "/wildcard"
-			}
-			t.Run(name, func(t *testing.T) {
+			t.Run(k.name+"/"+patKind(wild), func(t *testing.T) {
 				c := tally{}
 				rapid.Check(t, func(t *rapid.T) {
 					p := drawOriginPat(t, wild, k.mode)
@@ -453,25 +470,32 @@ func drawAtoms(t *rapid.T, label string) string {
 
 // drawSpecial builds a pattern whose fixed parts hold metacharacters (and the
 // site, when given). mutated builds the regexp-only origin for a fill.
-func drawSpecial(t *rapid.T, wild bool, site *siteKind) (p originPat, mutated func(fill string) string) {
+func drawSpecial(t *rapid.T, wild bool, site *siteKind) (originPat, func(fill string) string) {
 	head := schemeGen.Draw(t, "scheme") + "://"
 	pa1, pa2 := drawAtoms(t, "pa1"), drawAtoms(t, "pa2")
 	sa1, sa2 := drawAtoms(t, "sa1"), drawAtoms(t, "sa2")
 	prefix, suffix := head+pa1+pa2, sa1+sa2+".zz"
+	var mutated func(fill string) string
+	fillOrNone := func(fill string) string {
+		if !wild {
+			return ""
+		}
+		return fill
+	}
 	if site != nil {
 		if rapid.Bool().Draw(t, "inPrefix") {
 			prefix = head + pa1 + site.lit + pa2
 			mutated = func(fill string) string {
 				m := head + pa1 + site.rep
 				if !site.truncate {
-					m += pa2 + p.fillOrNone(fill) + suffix
+					m += pa2 + fillOrNone(fill) + suffix
 				}
 				return m
 			}
 		} else {
 			suffix = sa1 + site.lit + sa2 + ".zz"
 			mutated = func(fill string) string {
-				m := prefix + p.fillOrNone(fill) + sa1 + site.rep
+				m := prefix + fillOrNone(fill) + sa1 + site.rep
 				if !site.truncate {
 					m += sa2 + ".zz"
 				}
@@ -479,8 +503,14 @@ func drawSpecial(t *rapid.T, wild bool, site *siteKind) (p originPat, mutated fu
 			}
 		}
 	}
-	p = originPat{wild: wild, prefix: prefix, suffix: suffix}
-	return p, mutated
+	return originPat{wild: wild, prefix: prefix, suffix: suffix}, mutated
+}
+
+func patKind(wild bool) string {
+	if wild {
+		return "wildcard"
+	}
+	return "exact"
 }
 
 func (p originPat) fillOrNone(fill string) string {
@@ -501,11 +531,7 @@ func hasBackslashLetter(s string) bool {
 
 func TestPropertySpecialCharactersAreLiteral(t *testing.T) {
 	for _, wild := range []bool{false, true} {
-		name := "exact"
-		if wild {
-			name = "wildcard"
-		}
-		t.Run(name, func(t *testing.T) {
+		t.Run(patKind(wild), func(t *testing.T) {
 			c := tally{}
 			rapid.Check(t, func(t *rapid.T) {
 				idx := rapid.IntRange(-1, len(siteKinds)-1).Draw(t, "site")
@@ -538,11 +564,7 @@ func TestPropertySpecialCharactersAreLiteral(t *testing.T) {
 
 func TestPropertySpecialCharactersAreNotRegexp(t *testing.T) {
 	for _, wild := range []bool{false, true} {
-		name := "exact"
-		if wild {
-			name = "wildcard"
-		}
-		t.Run(name, func(t *testing.T) {
+		t.Run(patKind(wild), func(t *testing.T) {
 			c := tally{}
 			rapid.Check(t, func(t *rapid.T) {
 				site := rapid.SampledFrom(siteKinds).Draw(t, "site")

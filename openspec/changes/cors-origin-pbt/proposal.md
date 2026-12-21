@@ -69,7 +69,7 @@ Backend の CORS は、`CORS_ALLOWED_ORIGINS` を `parseCORSAllowedOrigins` で�
 
 | スコープ | 検証観点 | 備考 |
 |---------|---------|------|
-| Backend Unit | **基準との一致**: 生成したパターンと origin のすべての組で、`compileOriginMatcher` がエラーを返さず、`matcher(origin)` が基準と一致する | パターンの生成器: スキーム `http` / `https`、ホストは ASCII の英数字と `-` のラベルを `.` でつないだもの（大文字を含む）、ポートはなしか 1〜65535。`*` はラベルの中（ラベルの先頭・途中・末尾、またはラベル全体 `*.example.com`）に置き、**最後のラベルには置かない**（suffix に必ず `.` と TLD が入る。B-3 の前提）。本番のパターン `https://pantry-panel-*-rictons-projects.vercel.app` も `rapid.SampledFrom` で混ぜる |
+| Backend Unit | **基準との一致**: 生成したパターンと origin のすべての組で、`compileOriginMatcher` がエラーを返さず、`matcher(origin)` が基準と一致する | パターンの生成器: スキーム `http` / `https`、ホストは ASCII の英数字と `-` のラベルを `.` でつないだもの（大文字を含む）、ポートはなしか 1〜65535。`*` はラベルの中（ラベルの先頭・途中・末尾、またはラベル全体 `*.example.com`）に置き、**最後のラベルには置かない**（suffix に必ず `.` と TLD が入る。B-3 の前提）。本番のパターン `https://pantry-panel-*-rictons-projects.vercel.app` を 1/6 の確率で使う（ポートを必ず持つ生成では使わない） |
 | Backend Unit | **`.` を含まない埋め草は通る**: origin = prefix + fill + suffix（fill は `.` を含まない印字可能 ASCII、空文字を含む。`/`・`:`・`@`・`*` も出る）で、基準が true になり、matcher も true を返す | origin の固定部分（prefix / suffix の位置）の大文字小文字を、パターンとは独立にランダムに反転する |
 | Backend Unit | **`.` をまたぐと通らない**: fill の任意の位置（先頭・末尾を含む）に `.` を 1 個以上差し込んだ origin で、基準が false になり、matcher も false を返す | origin を prefix + fill + suffix で組み立てるので、prefix と suffix は構成上一致している。false になる理由は「間の部分が `.` を含む」ことだけである（下記の分布確認でこれを判定する）。spec のシナリオの攻撃 origin `https://pantry-panel-evil.attacker.com-rictons-projects.vercel.app` はこの形の 1 例 |
 | Backend Unit（既存） | 1 ラベルの一致、`.` をまたぐ例、本番のパターンの例（`TestCompileOriginMatcher`） | 例ベースのテストは残す |
@@ -81,7 +81,7 @@ Backend の CORS は、`CORS_ALLOWED_ORIGINS` を `parseCORSAllowedOrigins` で�
 
 #### B-2: ワイルドカードのないパターンは完全一致だけを通す
 **Given:** `CORS_ALLOWED_ORIGINS` に `*` を含まないパターン（大文字を含むことがある）が 1 個以上ある
-**When:**  matcher に、パターンと大文字小文字だけが違う origin、1 文字だけ違う origin、無関係な origin を渡す
+**When:**  matcher に、パターンと大文字小文字だけが違う origin、パターンに 1 文字足す・削る・置き換えた origin、複数パターンのうち 1 つから作った origin を渡す
 **Then:**  大文字小文字の違いを除いて一致する origin だけが true。複数のパターンがあるときは、どれか 1 つの基準が true なら true
 
 | スコープ | 検証観点 | 備考 |
@@ -166,7 +166,7 @@ Backend の CORS は、`CORS_ALLOWED_ORIGINS` を `parseCORSAllowedOrigins` で�
 | B-2 | 大文字小文字だけが違って通る | origin != パターン（バイト列として）かつ `EqualFold` が true |
 | B-2 | パターンを真の接頭辞に持つが落ちる | origin がパターンに 1 文字足したもので、基準が false |
 | B-2 | 2 番目以降のパターンにだけ一致する | 最初のパターンの基準が false で、全体の OR が true |
-| B-3 | 変更の種類ごと（スキーム違い、ポート追加、ポート削除、ポート変更、先頭への付け足し、末尾への付け足し）× パターンの種類（完全一致／ワイルドカード） | 各組み合わせについて、変更を加えた origin が実際に元の origin と違う（ポート変更で同じ番号を引いたものは数えない） |
+| B-3 | 変更の種類ごと（スキーム違い、ポート追加、ポート削除、ポート変更、先頭への付け足し、末尾への付け足し）× パターンの種類（完全一致／ワイルドカード） | 各組み合わせについて、変更を加えた origin が実際に元の origin と違う（ポート変更は構成上必ず別の番号を引く）。変更後の origin が元と違うことは構成上自明なので、この分類は変更の種類ごとに `rapid.Check` が実行されたことの確認である |
 | B-4 | 置き換えの種類ごと（`.` → `x`、`c+` → `cc`、`c?` → 空、`L\|R` → `L`）× ワイルドカードのパターン | 置き換えた origin が文字どおりの origin と違い、基準が false |
 | B-4 | 全特殊文字を含む文字どおりの origin | 対応する括弧のない `(` / `[`、途中の `^` / `$`、`\` + 英字をそれぞれ含むワイルドカードのパターンで、基準が true |
 | B-5 | 入力が `""` | `env == ""`（`elems` が空） |
