@@ -25,9 +25,11 @@ Epic #315 の 1 本目。認証まわりで、事象の順序が入れ替わっ�
 - 形式手法の共通の実行基盤を作り、CI で回す
 - 認証・ログアウトの状態遷移モデルで、Issue #317 の性質のうち frontend 側を検査する
 - 過去の挙動の設定で #260 と #309 の手順が反例として出ることを確かめ、モデルの妥当性を示す
+- auth-js が cookie を消す既知の穴（429、鍵の失効）を、反例を期待する設定として固定する
 
 **Non-Goals:**
-- JWKS のキャッシュ、未知の kid による再取得の 5 分制限、Lambda のコールドスタートの具体的なモデル化（2 段目の change）。「JWKS が復旧すればいずれ成功する」も 2 段目で検査する
+- JWKS のキャッシュ、未知の kid による再取得の 5 分制限、Lambda のコールドスタートの具体的なモデル化（2 段目の change）。「JWKS が復旧すればいずれ成功する」と「未認証のユーザーにデータを返さない」も 2 段目で検査する
+- 既知の穴 A・B の修正（Issue にする）
 - 複数タブ、別タブでの同時サインアウト（`AuthRefreshDiscardedError`）
 - active group（#319）、在庫の同期（`tools/stock-items-sync`、#338）
 - プロダクトコードの修正。反例が出たら Issue にする
@@ -87,45 +89,77 @@ tools/auth-session/
 
 ### D5: モデルの抽象化
 
-1 つのブラウザ（タブは 1 つ）と、Next.js のサーバー、抽象化した Go API の 3 者。
+1 つのブラウザ（タブは 1 つ）と、Next.js のサーバー、Supabase Auth、抽象化した Go API の 4 者。auth-js の挙動は 2.120.0 のソースで確かめた（下の「auth-js の挙動」）。
 
 **状態**
-- `cookie`: 認証 cookie の中身。`"none"`、`"fresh"`（期限内で署名も正しい）、`"expired"`（期限切れ、署名は正しい）、`"badSig"`（期限内だが、サーバーが署名を受け付けない。鍵のローテーションで旧い鍵が失効した場合）
+- `cookie`: 認証 cookie の中身
+  - `"none"`
+  - `"fresh"`: 期限内で、署名も鍵も正しい
+  - `"expired"`: 期限切れ。署名と鍵は正しい
+  - `"keyRevoked"`: 期限内だが、署名した鍵が失効して JWKS に無い
+  - `"forged"`: 期限内で、kid は JWKS にあるが署名が合わない
 - `refreshable`: リフレッシュトークンがまだ使えるか（BOOLEAN）
-- `authUp`: Supabase Auth に届くか（BOOLEAN）
-- `loc`: ブラウザが表示中のページ（`"login"`、`"stock"`、`"protected"`、`"other"`）
-- `req`: 処理中のリクエスト（なし、または行き先）。ブラウザは 1 度に 1 つだけ遷移する
-- 環境の事象の残り回数: `expiries`、`rotations`、`outages`、`revocations`（各定数で上限を置く）
-- 記録用: `wrongLogout`（有効なセッションの cookie をサーバーが消した）、`leaked`（有効でないトークンで在庫が SSR に入った）
+- `auth`: Supabase Auth の状態。`"up"`、`"down"`（通信エラー、または 500・502〜504。auth-js は一時障害として扱う）、`"rateLimited"`（429。auth-js は拒否として扱う）
+- `loc`: ブラウザが表示中のページ（`"login"`、`"stock"`、`"protected"`）
+- `req`: 処理中の遷移（なし、または行き先）。ブラウザは 1 度に 1 つだけ遷移する
+- `clientChecked`: 表示中のページで、ブラウザ側のセッション判定が済んだか
+- 環境の事象の残り回数: 期限切れ、鍵の失効、Auth の状態の変化、リフレッシュトークンの失効。それぞれに上限の定数を置く
+- 記録用: `wrongLogout`（有効なセッションの cookie が消えた）
 
-「有効なセッション」は `cookie = "fresh" ∨ (cookie = "expired" ∧ refreshable)` とする。`badSig` はサーバーが受け付けないので有効でない。
+**有効なセッション**
+
+`ValidSession == cookie = "fresh" ∨ (cookie = "expired" ∧ refreshable) ∨ (StrictValidity ∧ cookie = "keyRevoked" ∧ refreshable)`
+
+`StrictValidity` が偽（`Current`）なら、鍵の失効に遭ったトークンは、リフレッシュトークンが有効でも有効なセッションに数えない。鍵の失効は運用者がトークンを無効にする操作だからである。真にすると、「更新すれば続けられたユーザーをログアウトさせた」も破れとして数える（既知の穴 B）。
+
+**auth-js の挙動（モデルの前提）**
+
+| 呼び出し | cookie | `auth` | 結果 |
+|---------|--------|--------|------|
+| middleware の `getClaims()` | fresh | 問わない | 認証済み（手元の JWKS で検証） |
+| 同上 | forged | 問わない | 未認証（`AuthInvalidJwtError`） |
+| 同上 | keyRevoked | up / rateLimited | 未認証（`fetchJwk` が鍵を見つけられず `getUser()` に回り、その応答が `AuthApiError`） |
+| 同上 | keyRevoked | down | 判定不能 |
+| 同上 | expired | up かつ `refreshable` | 更新して cookie を fresh にし、認証済み |
+| 同上 | expired | up かつ ¬`refreshable`、または rateLimited | auth-js が cookie を消し、未認証 |
+| 同上 | expired | down | 判定不能（cookie は残る） |
+| ブラウザの `getSession()` | fresh / keyRevoked / forged | 問わない | セッションあり（`expires_at` だけを見て、署名は見ない） |
+| 同上 | expired | middleware と同じ | 更新できれば fresh。拒否（¬`refreshable`、rateLimited）なら auth-js が cookie を消してセッションなし。down なら未確認（cookie は残り、セッションは null） |
 
 **action**
-- ブラウザ: `/login` 表示中に、ブラウザ側のセッションがあれば `/stock-items` へ遷移する。ブラウザ側のセッションは `cookie ∈ {"fresh", "badSig"}`、または `cookie = "expired"` で更新に成功した場合（`authUp ∧ refreshable` なら cookie を `fresh` にする）。署名は見ないので `badSig` もセッションありになる（#260 の根）
-- ブラウザ: ユーザーが保護ページや `/stock-items` を開く（有限回）
-- サーバー: middleware。`getClaims()` の結果を、cookie、`refreshable`、`authUp` から決める。期限切れで更新できれば cookie を `fresh` にして通す。`authUp` が偽なら判定不能で通す。`badSig`、または更新の拒否なら未認証。未認証なら、定数 `ClearCookieOnRedirect` が真のときだけ cookie を消して `/login` へ
-- サーバー: `/stock-items`。定数 `StockItemsRoute` が `"cookieOnly"`（現行）なら、cookie が無いときだけ `/login` へ。`"middleware"`（#260 当時）なら middleware と同じ判定をする
-- サーバー: SSR。`cookie = "expired"` なら API を呼ばずに null。ほかは抽象化した Go API を呼ぶ
-- Go API（抽象）: `fresh` なら 200、または「鍵を解決できない」。`badSig` なら 401。「鍵を解決できない」ときの応答は定数 `KeyUnavailableStatus`（現行 503、#309 当時 401）。401 なら SSR は `/auth/clear-session` へ（cookie を消して `/login`）。503 なら null
-- 環境: 期限切れ（`fresh` → `expired`）、鍵のローテーション（`fresh` → `badSig`）、Supabase Auth の障害と復旧、リフレッシュトークンの失効。どれも有限回
+- ブラウザ: ユーザーが `/stock-items` か保護ページを開く（有限回）
+- ブラウザ: ページの表示後に一度、`getSession()` を走らせる（`clientChecked` を立てる）。`/login` でセッションありなら `/stock-items` へ遷移する（`LoginContent` の push）。ほかのページでは自動の遷移をしない（`AuthGuard` は案内を出すだけ。グループの有無は扱わない）
+- サーバー: 保護ページ。middleware の `getClaims()` を上の表で決める。未認証なら `/login` へ送り、定数 `ClearCookieOnRedirect` が真なら cookie を消す
+- サーバー: `/stock-items`。定数 `StockItemsRoute` が `"cookieOnly"`（現行）なら、cookie が無いときだけ `/login` へ。`"middleware"`（#260 当時）なら保護ページと同じ判定をする。通ったら SSR へ
+- サーバー: SSR。expired なら Go API を呼ばずに null。ほかは Go API の応答で決める。401 なら `/auth/clear-session`（cookie を消して `/login`）。200 と 503 ならページを表示する
+- Go API（抽象）: fresh なら 200、または「鍵を解決できない」。keyRevoked も「鍵を解決できない」。forged なら 401。「鍵を解決できない」ときの応答は定数 `KeyUnavailableStatus`（現行 503、#309 当時 401）
+- 環境: 期限切れ（fresh → expired）、鍵の失効（fresh → keyRevoked）、Auth の状態の変化（`"rateLimited"` に入れるのは定数 `AllowRateLimit` が真のときだけ）、リフレッシュトークンの失効。どれも有限回
 
-「鍵を解決できない」は、1 段目では Go API が非決定的に選ぶ。2 段目で、JWKS のキャッシュと再取得の制限から決まるように差し替える。そのため #309 は、1 段目では「鍵を解決できないことがある」という前提のもとで再現される。2 段目で、その前提がどういう順序で起きるかまで再現する。
+`wrongLogout` は、どの action であれ（middleware、`/auth/clear-session`、auth-js）、`ValidSession` が成り立つ状態で cookie を消したら立てる。
+
+「鍵を解決できない」は、1 段目では Go API が非決定的に選ぶ。2 段目で、JWKS のキャッシュと再取得の制限から決まるように差し替える。そのため #309 は、1 段目では「鍵を解決できないことがある」という前提のもとで再現する。2 段目で、その前提がどういう順序で起きるかまで再現する。「未認証のユーザーにデータを返さない」も 2 段目で検査する。1 段目の抽象では Go API が「fresh のときだけ 200」と決めているので、破れる経路が無く、検査にならない。
 
 **性質**
 - `NoWrongLogout == ~wrongLogout`（不変条件）
-- `NoLeak == ~leaked`（不変条件）
-- `EventuallySettles == <>[](req = "none")`。ブラウザ・サーバーの action に弱公平性を置く。ユーザーの遷移と環境の事象は有限回なので、遷移が止まるかは、ブラウザの自動遷移とサーバーのリダイレクトだけで決まる
+- `EventuallySettles == <>[](req = "none" ∧ clientChecked)`。ブラウザとサーバーの action に弱公平性を置く。ユーザーの遷移と環境の事象は有限回なので、遷移が止まるかは、ブラウザの自動遷移とサーバーのリダイレクトだけで決まる
 
 **設定**
 
-| 設定 | `StockItemsRoute` | `ClearCookieOnRedirect` | `KeyUnavailableStatus` | 期待 |
-|------|------|------|------|------|
-| `Current` | cookieOnly | TRUE | 503 | pass |
-| `Incident260` | middleware | FALSE | 503 | fail（`EventuallySettles`） |
-| `Incident309` | cookieOnly | TRUE | 401 | fail（`NoWrongLogout`） |
-| `NoClearCurrentRoute` | cookieOnly | FALSE | 503 | 検査で決める（下記） |
+| 設定 | 経路 | cookie を消す | 鍵なし | 429 | 厳密 | 期待 |
+|------|------|------|------|------|------|------|
+| `Current` | cookieOnly | TRUE | 503 | FALSE | FALSE | pass |
+| `Incident260` | middleware | FALSE | 503 | FALSE | FALSE | fail（`EventuallySettles`） |
+| `Incident309` | cookieOnly | TRUE | 401 | FALSE | FALSE | fail（`NoWrongLogout`） |
+| `CurrentRateLimit` | cookieOnly | TRUE | 503 | TRUE | FALSE | fail（`NoWrongLogout`。既知の穴 A） |
+| `CurrentKeyRevoked` | cookieOnly | TRUE | 503 | FALSE | TRUE | fail（`NoWrongLogout`。既知の穴 B） |
+| `NoClearCurrentRoute` | cookieOnly | FALSE | 503 | FALSE | FALSE | 検査で決める（下記） |
 
-`NoClearCurrentRoute` は、現行の経路で middleware の cookie の削除を外した設定。いまの `/stock-items` は SSR の 401 で cookie を消すので、ループしない見込み。ループしなければ、#266 の削除が今は二重の守りになっていると分かる。結果を README に記録し、期待もその結果に合わせる。
+列は順に `StockItemsRoute`、`ClearCookieOnRedirect`、`KeyUnavailableStatus`、`AllowRateLimit`、`StrictValidity`。
+
+- 既知の穴 A: トークンの更新に Supabase Auth が 429 を返すと、auth-js が拒否として扱って cookie を消す。期限切れでも更新できたはずのユーザーが、どのページでもログアウトされる
+- 既知の穴 B: 鍵の失効に遭った期限内のトークンは、middleware が更新を試さずに未認証と判定する。リフレッシュトークンが有効でもログインし直しになる
+- A と B はそれぞれ Issue にし、`expect.tsv` と README からリンクする。穴を塞いだら、その設定の期待を pass に変える
+- `NoClearCurrentRoute` は、現行の経路で middleware の cookie の削除を外した設定。いまの `/stock-items` は middleware を通らないので、keyRevoked のまま `/login` に戻っても、`/stock-items` の SSR は 503 で表示して止まる見込み。そうなれば、#266 の削除は今は二重の守りだと分かる。結果を README に記録し、期待もその結果に合わせる
 
 ### D6: 状態数
 
@@ -134,7 +168,8 @@ tools/auth-session/
 ## Risks / Trade-offs
 
 - [モデルが実装と違う] 抽象化を誤れば、pass に意味がなくなる → 過去の事故の設定で反例が出ることで、少なくとも事故の経路は表せていると確かめる。README の対応表で、action ごとに実装の行を示す
-- [ブラウザ側の判定の単純化] `getSession()` と `onAuthStateChange`、スライディング更新を「`/login` で更新を試す」1 つの action にまとめた → 2 段目または #319 で、必要になれば分ける
+- [ブラウザ側の判定の単純化] `getSession()`、`onAuthStateChange`、スライディング更新を「ページの表示後に一度 `getSession()` を走らせる」1 つの action にまとめた → 2 段目または #319 で、必要になれば分ける
+- [auth-js の版への依存] 「auth-js の挙動」の表は 2.120.0 のもの → README に版を書く。`frontend/package.json` を `covered.tsv` に入れると、依存の更新のたびに警告と CI の実行が増えるので入れない。auth-js の版を上げる PR では、README の表を見直す
 - [ハッシュによるずれの誤検出] コメントの変更でも警告になる → 警告で止めないので、手間は `--rehash` だけ
 - [paths の手動同期] `formal.yml` の paths と `covered.tsv` がずれる → `test.sh` で照合する
 

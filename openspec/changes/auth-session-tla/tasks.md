@@ -11,10 +11,11 @@
 - [ ] 2.2 `Current.cfg` を書き、pass になることを確認する
 - [ ] 2.3 `Incident260.cfg` を書き、`EventuallySettles` の反例が #260 の手順になることを確認する
 - [ ] 2.4 `Incident309.cfg` を書き、`NoWrongLogout` の反例が #309 の手順になることを確認する
-- [ ] 2.5 `NoClearCurrentRoute.cfg` を検査し、結果を README に記録して `expect.tsv` に反映する
-- [ ] 2.6 わざと壊した変更（例: SSR が exp を見ずに 401 で cookie を消す）で反例が出ることを確かめ、元に戻す（モデルが性質を本当に検査していることの確認）
-- [ ] 2.7 `expect.tsv`、`covered.tsv`（design.md の表の実装ファイル）、README.md（action と実装の対応表、反例の読み方、`NoClearCurrentRoute` の結果）を書く
-- [ ] 2.8 `tools/tla/check.sh tools/auth-session` が終了コード 0 で終わることを確認する
+- [ ] 2.5 `CurrentRateLimit.cfg` と `CurrentKeyRevoked.cfg` を書き、`NoWrongLogout` の反例がそれぞれ既知の穴 A・B の手順になることを確認する。A・B の Issue を作る
+- [ ] 2.6 `NoClearCurrentRoute.cfg` を検査し、結果を README に記録して `expect.tsv` に反映する
+- [ ] 2.7 わざと壊した変更（例: SSR が exp を見ずに 401 で cookie を消す）で反例が出ることを確かめ、元に戻す（モデルが性質を本当に検査していることの確認）
+- [ ] 2.8 `expect.tsv`、`covered.tsv`（design.md の表の実装ファイル）、README.md（action と実装の対応表、auth-js の版と挙動の表、反例の読み方、既知の穴の Issue、`NoClearCurrentRoute` の結果）を書く
+- [ ] 2.9 `tools/tla/check.sh tools/auth-session` が終了コード 0 で終わることを確認する
 
 ## 3. CI
 
@@ -24,6 +25,6 @@
 
 ## 4. 仕上げ
 
-- [ ] 4.1 反例（#260、#309）の要約を PR 本文に貼る
+- [ ] 4.1 反例（#260、#309、既知の穴 A・B）の要約を PR 本文に貼る
 - [ ] 4.2 現行の設定で反例が出た場合は Issue を作り、ここにリンクする
 - [ ] 4.3 `openspec validate auth-session-tla` を通し、ブランチ上で archive する
