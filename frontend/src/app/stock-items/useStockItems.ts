@@ -540,6 +540,15 @@ export function useStockItems(
         ),
       );
       setMutationError("買いたいの切り替えに失敗しました");
+      // 書き戻した値は、待っている間に反映された他の端末の切り替えや、サーバーでは
+      // 成功していた変更より古いことがある。通し番号に乗せて取り直し、サーバーの
+      // 値で落ち着かせる（Issue #338）。
+      const groupId = effectiveGroupId;
+      if (!groupId) return;
+      const fetchId = ++latestFetchRef.current;
+      fetchStockItems(accessTokenRef.current, groupId)
+        .then((data) => applyFetched(fetchId, groupId, data))
+        .catch(() => {});
     }
   };
 
