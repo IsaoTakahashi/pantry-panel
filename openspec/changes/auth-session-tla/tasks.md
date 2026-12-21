@@ -19,7 +19,7 @@
 
 ## 3. CI
 
-- [ ] 3.1 `.github/workflows/formal.yml` を書く（paths、permissions、concurrency、mise、jar のキャッシュ、終了コード 2 は警告）
+- [x] 3.1 `.github/workflows/formal.yml` を書く（paths、permissions、concurrency、mise、jar のキャッシュ、終了コード 2 は警告）
 - [ ] 3.2 `actionlint` があれば通す。PR で `formal.yml` が走って成功することを確認する
 - [ ] 3.3 判定が期待と違うと CI が失敗することを、一時的なコミットで確認して戻す
 
