@@ -50,6 +50,8 @@ jobs:
         run: tools/tla/test.sh
 
       - name: Check auth-session
+        # shell: bash adds pipefail, so the pipe into tee keeps check.sh's exit code.
+        shell: bash
         run: |
           status=0
           tools/tla/check.sh tools/auth-session | tee "$RUNNER_TEMP/check.log" || status=${PIPESTATUS[0]}

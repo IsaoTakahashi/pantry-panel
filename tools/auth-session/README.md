@@ -128,4 +128,4 @@ cookie=keyRevoked, refreshable=TRUE, auth=up
 
 `Current` から、middleware が `/login` へ送るときの cookie の削除（#266）だけを外した設定。結果は pass（両方の性質が成り立つ）。
 
-いまの `/stock-items` は middleware を通らない。keyRevoked のまま `/login` に戻っても、ブラウザが `/stock-items` へ送り、SSR は Go API の 503 でページを表示して止まる。forged なら SSR が 401 を受けて `/auth/clear-session` が cookie を消す。そのため、#266 の削除は、いまは二重の守りになっている。ただし keyRevoked の場合、ユーザーは在庫を取れない `/stock-items` に留まる（ループではないが、ログインし直しの導線は出ない）。`/stock-items` を再び middleware に通すなら、この削除は必須に戻る（`Incident260` がその組み合わせ）。
+いまの `/stock-items` は middleware を通らない。keyRevoked のまま `/login` に戻っても、ブラウザが `/stock-items` へ送り、SSR は Go API の 503 でページを表示して止まる。forged なら SSR が 401 を受けて `/auth/clear-session` が cookie を消す。そのため、#266 の削除は、いまは二重の守りになっている。なお、keyRevoked のトークンで `/stock-items` が 503 のまま表示されて止まるのは `Current` でも同じで、#266 の削除の有無とは関係しない（モデルはスライディング更新を `ClientCheck` にまとめているので、その更新で新しい鍵のトークンに替わる経路は表していない）。`/stock-items` を再び middleware に通すなら、この削除は必須に戻る（`Incident260` がその組み合わせ）。
