@@ -40,11 +40,11 @@ jobs:
         with:
           install_args: java
 
-      # The jar's file name carries its version, and check.sh verifies its hash.
+      # check.sh holds the TLC version and the jar's hash.
       - uses: actions/cache@v6
         with:
           path: ~/.cache/pantry-panel-tla
-          key: tla2tools-1.7.4
+          key: tla2tools-${{ hashFiles('tools/tla/check.sh') }}
 
       - name: Self-test the checker
         run: tools/tla/test.sh

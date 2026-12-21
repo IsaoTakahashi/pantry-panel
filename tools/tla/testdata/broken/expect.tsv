@@ -1,2 +1,2 @@
 # Fixture: TLC cannot parse the model, so the verdict is error (exit 1).
-Broken	pass
+Broken	pass	Inv

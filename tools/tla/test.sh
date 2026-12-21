@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Self-test for tools/tla/check.sh, plus the check that formal.yml's paths
-# filter covers every model and the implementation files it lists.
+# filter covers every model and the implementation files it lists, and that
+# the workflow runs check.sh on every model.
 #   tools/tla/test.sh
 # Exit 0 = every case behaves as expected.
 set -euo pipefail
@@ -51,23 +52,30 @@ run_case() {
   pass "$name"
 }
 
-# scratch NAME: copies the verdicts fixture into a fresh root laid out like the
-# repo, so a case can change files without touching the real tree. Keeps only
-# the Pass config to save TLC runs. Prints the copied model dir.
+# scratch NAME [CFG...]: copies the verdicts fixture into a fresh root laid out
+# like the repo, so a case can change files without touching the real tree.
+# Keeps only the named configs (default: Pass) to save TLC runs, with their
+# lines of expect.tsv. Prints the copied model dir.
 scratch() {
   local root="$WORK/$1"
+  shift
+  local keep=("${@:-Pass}")
   local dir="$root/tools/tla/testdata/verdicts"
   mkdir -p "$(dirname "$dir")"
   cp -R "$TESTDATA/verdicts" "$dir"
-  rm "$dir/model/SafetyFail.cfg" "$dir/model/LivenessFail.cfg"
-  printf 'Pass\tpass\n' >"$dir/expect.tsv"
+  local cfg name
+  for cfg in "$dir"/model/*.cfg; do
+    name=$(basename "$cfg" .cfg)
+    printf '%s\n' "${keep[@]}" | grep -qx "$name" || rm "$cfg"
+  done
+  grep -E "^($(IFS='|'; echo "${keep[*]}"))	" "$TESTDATA/verdicts/expect.tsv" >"$dir/expect.tsv"
   echo "$dir"
 }
 
 # --- verdicts ---------------------------------------------------------------
 
 run_case "verdicts match: pass, invariant fail, temporal fail" 0 \
-  '^OK +Pass: pass' '^OK +SafetyFail: fail' '^OK +LivenessFail: fail' \
+  '^OK +Pass: pass' '^OK +SafetyFail: fail .*Small' '^OK +LivenessFail: fail .*ReachesNever' \
   -- "$CHECK" "$TESTDATA/verdicts"
 
 run_case "syntax error is verdict error (exit 1)" 1 \
@@ -75,7 +83,7 @@ run_case "syntax error is verdict error (exit 1)" 1 \
   -- "$CHECK" "$TESTDATA/broken"
 
 dir=$(scratch wrong-expect)
-printf 'Pass\tfail\n' >"$dir/expect.tsv"
+printf 'Pass\tfail\tBounded\n' >"$dir/expect.tsv"
 run_case "verdict differs from expectation (exit 1)" 1 \
   '^DIFF +Pass: pass \(expected fail\)' \
   -- env TLA_ROOT="$WORK/wrong-expect" "$CHECK" "$dir"
@@ -87,14 +95,49 @@ run_case "config without an expectation (exit 1)" 1 \
   -- env TLA_ROOT="$WORK/no-expect" "$CHECK" "$dir"
 
 dir=$(scratch missing-cfg)
-printf 'Pass\tpass\nGone\tpass\n' >"$dir/expect.tsv"
+printf 'Gone\tpass\tBounded\n' >>"$dir/expect.tsv"
 run_case "expectation without a config (exit 1)" 1 \
   'Gone' \
   -- env TLA_ROOT="$WORK/missing-cfg" "$CHECK" "$dir"
 
+dir=$(scratch two-columns)
+printf 'Pass\tpass\n' >"$dir/expect.tsv"
+run_case "expect.tsv line without properties (exit 3)" 3 \
+  'Pass' \
+  -- env TLA_ROOT="$WORK/two-columns" "$CHECK" "$dir"
+
+# --- which property ------------------------------------------------------------
+
+dir=$(scratch other-invariant SafetyFail)
+printf 'SafetyFail\tfail\tBounded\n' >"$dir/expect.tsv"
+printf 'SPECIFICATION Spec\nCONSTANT Max = 3\nINVARIANTS\n    Bounded\n    Small\nCHECK_DEADLOCK FALSE\n' >"$dir/model/SafetyFail.cfg"
+run_case "fail from another invariant than expected (exit 1)" 1 \
+  '^DIFF +SafetyFail: .*Small' \
+  -- env TLA_ROOT="$WORK/other-invariant" "$CHECK" "$dir"
+
+dir=$(scratch not-in-cfg SafetyFail)
+printf 'SafetyFail\tfail\tBounded\n' >"$dir/expect.tsv"
+run_case "expected failing property absent from the config (exit 1)" 1 \
+  '^DIFF +SafetyFail: .*Bounded' \
+  -- env TLA_ROOT="$WORK/not-in-cfg" "$CHECK" "$dir"
+
+dir=$(scratch two-temporal LivenessFail)
+printf 'SPECIFICATION Spec\nCONSTANT Max = 3\nPROPERTIES\n    ReachesMax\n    ReachesNever\nCHECK_DEADLOCK FALSE\n' >"$dir/model/LivenessFail.cfg"
+run_case "temporal fail with two temporal properties is ambiguous (exit 1)" 1 \
+  '^DIFF +LivenessFail: .*ReachesMax' \
+  -- env TLA_ROOT="$WORK/two-temporal" "$CHECK" "$dir"
+
+dir=$(scratch pass-missing-property)
+printf 'Pass\tpass\tBounded,Small\n' >"$dir/expect.tsv"
+run_case "pass config missing a listed property (exit 1)" 1 \
+  '^DIFF +Pass: .*Small' \
+  -- env TLA_ROOT="$WORK/pass-missing-property" "$CHECK" "$dir"
+
 # --- drift ------------------------------------------------------------------
 
 dir=$(scratch drift)
+printf '# a comment that --rehash keeps\n' | cat - "$dir/covered.tsv" >"$dir/covered.tsv.new"
+mv "$dir/covered.tsv.new" "$dir/covered.tsv"
 echo "changed" >>"$dir/impl.txt"
 run_case "covered file changed (exit 2)" 2 \
   '^OK +Pass: pass' 'tools/tla/testdata/verdicts/impl.txt' \
@@ -102,6 +145,11 @@ run_case "covered file changed (exit 2)" 2 \
 
 run_case "--rehash records the current hashes" 0 \
   -- env TLA_ROOT="$WORK/drift" "$CHECK" --rehash "$dir"
+if grep -qx '# a comment that --rehash keeps' "$dir/covered.tsv"; then
+  pass "--rehash keeps comment lines"
+else
+  fail "--rehash dropped the comment line of covered.tsv"
+fi
 
 run_case "no drift after --rehash (exit 0)" 0 \
   '^OK +Pass: pass' \
@@ -115,7 +163,7 @@ run_case "covered file missing (exit 2)" 2 \
 
 dir=$(scratch drift-and-diff)
 echo "changed" >>"$dir/impl.txt"
-printf 'Pass\tfail\n' >"$dir/expect.tsv"
+printf 'Pass\tfail\tBounded\n' >"$dir/expect.tsv"
 run_case "drift does not hide a verdict difference (exit 1)" 1 \
   '^DIFF +Pass' 'tools/tla/testdata/verdicts/impl.txt' \
   -- env TLA_ROOT="$WORK/drift-and-diff" "$CHECK" "$dir"
@@ -130,19 +178,46 @@ if grep -qE '^(OK|DIFF) ' "$LAST_LOG"; then
   fail "jar hash mismatch: TLC ran anyway"
 fi
 
+run_case "no mise stops before TLC (exit 3)" 3 \
+  'java' \
+  -- env TLA_MISE="$WORK/no-such-mise" "$CHECK" "$TESTDATA/verdicts"
+if grep -qE '^(OK|DIFF) ' "$LAST_LOG"; then
+  fail "no mise: TLC ran anyway"
+fi
+
 run_case "model dir without expect.tsv (exit 3)" 3 \
   -- "$CHECK" "$TESTDATA"
 
-# --- formal.yml paths ---------------------------------------------------------
+# --- formal.yml ---------------------------------------------------------------
 
-# uncovered YML DIR...: prints each path the workflow's paths filter misses:
-# the model dir itself (its expect.tsv) and every file in its covered.tsv.
+# glob_regex PATTERN: GitHub's filter glob as an extended regex. ** matches
+# any characters, * and ? stop at /.
+glob_regex() {
+  local glob=$1 out="" c
+  while [ -n "$glob" ]; do
+    case "$glob" in
+      '**'*) out+='.*'; glob=${glob:2} ;;
+      '*'*) out+='[^/]*'; glob=${glob:1} ;;
+      '?'*) out+='[^/]'; glob=${glob:1} ;;
+      *)
+        c=${glob:0:1}
+        case "$c" in [.+\(\)\[\]\{\}\|^\$\\]) out+="\\$c" ;; *) out+=$c ;; esac
+        glob=${glob:1}
+        ;;
+    esac
+  done
+  echo "^$out\$"
+}
+
+# uncovered YML DIR...: prints each path the workflow's paths filter misses
+# (the model dir's expect.tsv and every file in its covered.tsv), and each
+# model dir that no step passes to check.sh.
 uncovered() {
   local yml=$1
   shift
-  local patterns=()
+  local regexes=()
   if [ -f "$yml" ]; then
-    while IFS= read -r p; do patterns+=("$p"); done < <(awk '
+    while IFS= read -r p; do regexes+=("$(glob_regex "$p")"); done < <(awk '
       /^[[:space:]]*paths:/ { inside = 1; next }
       inside && /^[[:space:]]*-[[:space:]]/ {
         sub(/^[[:space:]]*-[[:space:]]*/, ""); gsub(/["\047]/, ""); print; next
@@ -150,18 +225,21 @@ uncovered() {
       inside && !/^[[:space:]]*(#|$)/ { inside = 0 }
     ' "$yml")
   fi
-  local dir path pat hit
+  local dir rel path re hit
   for dir in "$@"; do
-    local wanted=("${dir#"$REPO"/}/expect.tsv")
+    rel=${dir#"$REPO"/}
+    if ! [ -f "$yml" ] || ! grep -qE "tools/tla/check\.sh +$rel( |$)" "$yml"; then
+      echo "no check.sh step: $rel"
+    fi
+    local wanted=("$rel/expect.tsv")
     while IFS=$'\t' read -r path _; do
       case "$path" in '' | \#*) continue ;; esac
       wanted+=("$path")
     done <"$dir/covered.tsv"
     for path in "${wanted[@]}"; do
       hit=0
-      for pat in "${patterns[@]+"${patterns[@]}"}"; do
-        # shellcheck disable=SC2053 # $pat is a glob on purpose
-        [[ "$path" == $pat ]] && { hit=1; break; }
+      for re in "${regexes[@]+"${regexes[@]}"}"; do
+        if [[ "$path" =~ $re ]]; then hit=1; break; fi
       done
       [ "$hit" = 1 ] || echo "$path"
     done
@@ -169,10 +247,18 @@ uncovered() {
 }
 
 missing=$(uncovered "$TESTDATA/formal-missing-path.yml" "$TESTDATA/verdicts")
-if echo "$missing" | grep -qx 'tools/tla/testdata/verdicts/impl.txt'; then
-  pass "paths check catches a covered file missing from the workflow"
+if grep -qx 'tools/tla/testdata/verdicts/impl.txt' <<<"$missing" &&
+  grep -qx 'no check.sh step: tools/tla/testdata/verdicts' <<<"$missing"; then
+  pass "workflow check catches a missing path and a missing check.sh step"
 else
-  fail "paths check missed tools/tla/testdata/verdicts/impl.txt (got: $missing)"
+  fail "workflow check missed something (got: $missing)"
+fi
+
+missing=$(uncovered "$TESTDATA/formal-glob.yml" "$TESTDATA/verdicts")
+if [ "$missing" = $'tools/tla/testdata/verdicts/expect.tsv\ntools/tla/testdata/verdicts/impl.txt' ]; then
+  pass "paths check reads * as GitHub does (stops at /)"
+else
+  fail "paths check glob: got: $missing"
 fi
 
 models=()
@@ -182,9 +268,9 @@ done
 if [ "${#models[@]}" -gt 0 ]; then
   missing=$(uncovered "$WORKFLOW" "${models[@]}")
   if [ -z "$missing" ]; then
-    pass "formal.yml paths cover ${#models[@]} model(s)"
+    pass "formal.yml covers and checks ${#models[@]} model(s)"
   else
-    fail "formal.yml paths miss:"
+    fail "formal.yml misses:"
     while IFS= read -r path; do echo "        $path"; done <<<"$missing"
   fi
 else

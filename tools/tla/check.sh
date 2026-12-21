@@ -7,7 +7,11 @@
 # <model-dir> holds:
 #   model/<Spec>.tla   exactly one spec
 #   model/<Name>.cfg   one TLC config per setting
-#   expect.tsv         <Name><TAB>pass|fail   (# starts a comment)
+#   expect.tsv         <Name><TAB>pass|fail<TAB><properties>   (# starts a comment)
+#                      pass: comma-separated properties the config must check
+#                      fail: the one property TLC must report as violated
+#                      (TLC does not name a violated temporal property, so a
+#                      fail on one needs it to be the config's only PROPERTY)
 #   covered.tsv        <repo-relative path><TAB><git hash-object of the file>
 #
 # Exit codes:
@@ -19,6 +23,7 @@
 # Environment overrides (used by tools/tla/test.sh):
 #   TLA_ROOT  root that covered.tsv paths are relative to (default: repo root)
 #   TLA_JAR   tla2tools.jar path (default: cached under ~/.cache/pantry-panel-tla)
+#   TLA_MISE  mise command that provides java (default: mise)
 set -euo pipefail
 
 TLA_VERSION=1.7.4
@@ -26,6 +31,7 @@ TLA_SHA256=936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88
 
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
 ROOT=${TLA_ROOT:-$REPO}
+MISE=${TLA_MISE:-mise}
 JAR=${TLA_JAR:-${XDG_CACHE_HOME:-$HOME/.cache}/pantry-panel-tla/tla2tools-$TLA_VERSION.jar}
 
 die() { echo "check: $*" >&2; exit 3; }
@@ -49,10 +55,20 @@ rows() { grep -vE '^[[:space:]]*(#|$)' "$1" || true; }
 
 if [ "$rehash" = 1 ]; then
   tmp="$DIR/covered.tsv.tmp"
-  while IFS=$'\t' read -r path _; do
-    [ -f "$ROOT/$path" ] || die "cannot rehash, file is missing: $path"
+  while IFS= read -r line || [ -n "$line" ]; do
+    if [[ "$line" =~ ^[[:space:]]*(#|$) ]]; then
+      printf '%s\n' "$line"
+      continue
+    fi
+    path=${line%%$'\t'*}
+    [ -f "$ROOT/$path" ] || { echo "MISSING $path"; continue; }
     printf '%s\t%s\n' "$path" "$(git hash-object "$ROOT/$path")"
-  done < <(rows "$DIR/covered.tsv") >"$tmp"
+  done <"$DIR/covered.tsv" >"$tmp"
+  if grep -q '^MISSING ' "$tmp"; then
+    missing=$(sed -n 's/^MISSING //p' "$tmp")
+    rm -f "$tmp"
+    die "cannot rehash, files are missing: $missing"
+  fi
   mv "$tmp" "$DIR/covered.tsv"
   echo "check: recorded current hashes in $DIR/covered.tsv"
   exit 0
@@ -75,12 +91,31 @@ SPEC=${specs[0]}
 
 status=0
 expected=()
-while IFS=$'\t' read -r cfg want _; do
+while IFS=$'\t' read -r cfg want props _; do
   case "$want" in
-    pass | fail) expected+=("$cfg:$want") ;;
+    pass | fail) ;;
     *) die "expect.tsv: '$cfg' has expectation '$want', want pass or fail" ;;
   esac
+  [ -n "${props:-}" ] || die "expect.tsv: '$cfg' lists no properties in the third column"
+  [ "$want" = pass ] || [[ "$props" != *,* ]] || die "expect.tsv: '$cfg' expects fail, so name the one property that breaks"
+  expected+=("$cfg:$want:$props")
 done < <(rows "$DIR/expect.tsv")
+
+# cfg_names FILE inv|prop: the names a TLC config lists under INVARIANT(S)
+# or PROPERTY/PROPERTIES.
+cfg_names() {
+  awk -v want="$2" '
+    { sub(/\\\*.*/, "") }
+    {
+      for (i = 1; i <= NF; i++) {
+        w = $i
+        if (w ~ /^(INVARIANT|INVARIANTS)$/) { mode = "inv"; continue }
+        if (w ~ /^(PROPERTY|PROPERTIES)$/) { mode = "prop"; continue }
+        if (w ~ /^[A-Z_]+$/ && w ~ /^(SPECIFICATION|INIT|NEXT|CONSTANT|CONSTANTS|CONSTRAINT|CONSTRAINTS|ACTION_CONSTRAINT|ACTION_CONSTRAINTS|SYMMETRY|VIEW|ALIAS|POSTCONDITION|CHECK_DEADLOCK)$/) { mode = ""; continue }
+        if (mode == want) print w
+      }
+    }' "$1"
+}
 
 for file in "$DIR"/model/*.cfg; do
   [ -f "$file" ] || continue
@@ -92,6 +127,9 @@ for file in "$DIR"/model/*.cfg; do
 done
 
 # --- TLC ------------------------------------------------------------------------
+
+"$MISE" exec -C "$REPO" java -- java -version >/dev/null 2>&1 ||
+  die "cannot run java through '$MISE exec java'; install mise, then run: mise install java"
 
 if [ -z "${TLA_JAR:-}" ] && [ ! -f "$JAR" ]; then
   mkdir -p "$(dirname "$JAR")"
@@ -106,10 +144,27 @@ echo "$TLA_SHA256  $JAR" | shasum -a 256 -c --quiet - >/dev/null 2>&1 ||
 TMP_BASE=${TMPDIR:-/tmp}
 OUT_DIR=$(mktemp -d "${TMP_BASE%/}/tla-$NAME.XXXXXX")
 for entry in "${expected[@]+"${expected[@]}"}"; do
-  cfg=${entry%%:*}
-  want=${entry##*:}
-  if [ ! -f "$DIR/model/$cfg.cfg" ]; then
+  IFS=: read -r cfg want props <<<"$entry"
+  file="$DIR/model/$cfg.cfg"
+  if [ ! -f "$file" ]; then
     echo "DIFF  $cfg: expect.tsv names it, but model/$cfg.cfg is missing"
+    status=1
+    continue
+  fi
+  invs=$(cfg_names "$file" inv)
+  temporals=$(cfg_names "$file" prop)
+  # The config must check what expect.tsv names, or the verdict says nothing about it.
+  problem=""
+  IFS=, read -r -a names <<<"$props"
+  for p in "${names[@]}"; do
+    grep -qx "$p" <<<"$invs"$'\n'"$temporals" || problem="the config does not check $p"
+  done
+  if [ -z "$problem" ] && [ "$want" = fail ] && grep -qx "$props" <<<"$temporals" &&
+    [ "$(grep -c . <<<"$temporals")" -gt 1 ]; then
+    problem="TLC does not name a violated temporal property, so $props must be the only PROPERTY (the config has $(paste -sd, - <<<"$temporals"))"
+  fi
+  if [ -n "$problem" ]; then
+    echo "DIFF  $cfg: expected $want on $props, but $problem"
     status=1
     continue
   fi
@@ -128,10 +183,20 @@ for entry in "${expected[@]+"${expected[@]}"}"; do
     got=error
   fi
   what=$(grep -oE 'Invariant [A-Za-z0-9_]+ is violated|Temporal properties were violated' "$log" | head -1 || true)
+  # The property that broke. TLC names a violated invariant; for a temporal
+  # violation it can only be the config's single PROPERTY.
+  broke=""
+  case "$what" in
+    Invariant*) broke=$(awk '{print $2}' <<<"$what") ;;
+    Temporal*) [ "$(grep -c . <<<"$temporals")" = 1 ] && broke=$temporals ;;
+  esac
   states=$(grep -oE '[0-9,]+ distinct states found' "$log" | tail -1 || true)
   detail="${what:+$what; }${states:-no state count}, ${secs}s"
-  if [ "$got" = "$want" ]; then
-    echo "OK    $cfg: $got (expected $want) — $detail"
+  if [ "$got" = fail ] && [ "$want" = fail ] && [ "$broke" != "$props" ]; then
+    echo "DIFF  $cfg: fail on ${broke:-an unnamed property} (expected fail on $props) — $detail — log: $log"
+    status=1
+  elif [ "$got" = "$want" ]; then
+    echo "OK    $cfg: $got on $props (expected $want) — $detail"
   else
     echo "DIFF  $cfg: $got (expected $want) — $detail — log: $log"
     status=1

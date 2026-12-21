@@ -1,14 +1,15 @@
 # Expected TLC verdict per config (tools/tla/check.sh). See README.md.
+# <config>	<pass|fail>	<pass: properties the config must check | fail: the property that breaks>
 # Current: the code today. Both properties hold.
-Current	pass
+Current	pass	TypeOK,NoWrongLogout,EventuallySettles
 # Incident260: #260 before #266. The /login <-> /stock-items loop (EventuallySettles).
-Incident260	fail
+Incident260	fail	EventuallySettles
 # Incident309: #309 before #312. Go API answers 401 when it cannot resolve the key (NoWrongLogout).
-Incident309	fail
+Incident309	fail	NoWrongLogout
 # Known gap A, #393: auth-js removes the session when a refresh gets 429 (NoWrongLogout).
-CurrentRateLimit	fail
+CurrentRateLimit	fail	NoWrongLogout
 # Known gap B, #394: middleware never refreshes a keyRevoked token (NoWrongLogout).
-CurrentKeyRevoked	fail
+CurrentKeyRevoked	fail	NoWrongLogout
 # NoClearCurrentRoute: Current without the cookie clearing of #266. Passes, so that clearing is a
 # second guard today (README.md).
-NoClearCurrentRoute	pass
+NoClearCurrentRoute	pass	TypeOK,NoWrongLogout,EventuallySettles

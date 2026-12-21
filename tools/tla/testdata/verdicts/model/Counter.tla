@@ -12,4 +12,5 @@ Spec == Init /\ [][Next]_x /\ WF_x(Next)
 Bounded == x <= Max
 Small == x < 2
 ReachesNever == <>(x = Max + 1)
+ReachesMax == <>(x = Max)
 ====

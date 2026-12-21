@@ -1,0 +1,11 @@
+# Fixture for tools/tla/test.sh: in GitHub's globs * stops at /, so this
+# matches neither tools/tla/testdata/verdicts/impl.txt nor its expect.tsv.
+on:
+  pull_request:
+    paths:
+      - 'tools/*'
+      - 'tools/tla/testdata/*.txt'
+jobs:
+  tlc:
+    steps:
+      - run: tools/tla/check.sh tools/tla/testdata/verdicts
