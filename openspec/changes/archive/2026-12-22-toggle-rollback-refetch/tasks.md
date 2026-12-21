@@ -11,4 +11,4 @@
 ## 3. 確認
 
 - [x] 3.1 コードレビュー（code-review サブエージェント）を受け、重大な指摘を直す
-- [ ] 3.2 CI（frontend / backend / e2e）が通ることを確認する
+- [x] 3.2 CI（frontend / backend / e2e）が通ることを確認する
