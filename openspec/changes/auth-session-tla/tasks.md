@@ -11,7 +11,7 @@
 - [x] 2.2 `Current.cfg` を書き、pass になることを確認する
 - [x] 2.3 `Incident260.cfg` を書き、`EventuallySettles` の反例が #260 の手順になることを確認する
 - [x] 2.4 `Incident309.cfg` を書き、`NoWrongLogout` の反例が #309 の手順になることを確認する
-- [ ] 2.5 `CurrentRateLimit.cfg` と `CurrentKeyRevoked.cfg` を書き、`NoWrongLogout` の反例がそれぞれ既知の穴 A・B の手順になることを確認する。A・B の Issue を作る
+- [x] 2.5 `CurrentRateLimit.cfg` と `CurrentKeyRevoked.cfg` を書き、`NoWrongLogout` の反例がそれぞれ既知の穴 A・B の手順になることを確認する。A・B の Issue を作る
 - [x] 2.6 `NoClearCurrentRoute.cfg` を検査し、結果を README に記録して `expect.tsv` に反映する
 - [x] 2.7 わざと壊した変更（例: SSR が exp を見ずに 401 で cookie を消す）で反例が出ることを確かめ、元に戻す（モデルが性質を本当に検査していることの確認）
 - [x] 2.8 `expect.tsv`、`covered.tsv`（design.md の表の実装ファイル）、README.md（action と実装の対応表、auth-js の版と挙動の表、反例の読み方、既知の穴の Issue、`NoClearCurrentRoute` の結果）を書く

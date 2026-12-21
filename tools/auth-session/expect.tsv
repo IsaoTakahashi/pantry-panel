@@ -5,9 +5,9 @@ Current	pass
 Incident260	fail
 # Incident309: #309 before #312. Go API answers 401 when it cannot resolve the key (NoWrongLogout).
 Incident309	fail
-# Known gap A, TODO(issue): auth-js removes the session when a refresh gets 429 (NoWrongLogout).
+# Known gap A, #393: auth-js removes the session when a refresh gets 429 (NoWrongLogout).
 CurrentRateLimit	fail
-# Known gap B, TODO(issue): middleware never refreshes a keyRevoked token (NoWrongLogout).
+# Known gap B, #394: middleware never refreshes a keyRevoked token (NoWrongLogout).
 CurrentKeyRevoked	fail
 # NoClearCurrentRoute: Current without the cookie clearing of #266. Passes, so that clearing is a
 # second guard today (README.md).

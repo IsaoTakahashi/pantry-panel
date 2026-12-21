@@ -121,8 +121,8 @@ cookie=keyRevoked, refreshable=TRUE, auth=up
 
 | 穴 | 設定 | Issue |
 |----|------|-------|
-| A: トークンの更新に Supabase Auth が 429 を返すと、auth-js が拒否として扱って cookie を消す。期限切れでも更新できたはずのユーザーが、どのページでもログアウトされる | `CurrentRateLimit` | TODO(issue) |
-| B: 鍵の失効に遭った期限内のトークンは、middleware が更新を試さずに未認証と判定する。リフレッシュトークンが有効でもログインし直しになる | `CurrentKeyRevoked` | TODO(issue) |
+| A: トークンの更新に Supabase Auth が 429 を返すと、auth-js が拒否として扱って cookie を消す。期限切れでも更新できたはずのユーザーが、どのページでもログアウトされる | `CurrentRateLimit` | #393 |
+| B: 鍵の失効に遭った期限内のトークンは、middleware が更新を試さずに未認証と判定する。リフレッシュトークンが有効でもログインし直しになる | `CurrentKeyRevoked` | #394 |
 
 ## `NoClearCurrentRoute` の結果
 
