@@ -1,0 +1,131 @@
+# auth-session: 認証・ログアウトの状態遷移モデル
+
+認証の判定、リダイレクト、強制ログアウト、トークン更新を TLA+ でモデル化したもの（Issue #317、openspec change `auth-session-tla` の design.md D5）。1 つのブラウザ（タブは 1 つ）、Next.js のサーバー、Supabase Auth、抽象化した Go API の 4 者を扱う。
+
+```sh
+tools/tla/check.sh tools/auth-session            # 全設定を検査し、expect.tsv と照合する
+tools/tla/check.sh --rehash tools/auth-session   # 実装と照合し直したあと、covered.tsv のハッシュを更新する
+```
+
+終了コードは 0（期待どおり）、1（判定が期待と違う）、2（判定は期待どおりだが、covered.tsv の実装ファイルが変わった）、3（検査を実行できない）。2 が出たら、変わったファイルを下の対応表と見比べ、モデルを直すか、直す必要がないと確かめてから `--rehash` する。
+
+## 性質
+
+| 性質 | 種類 | 意味 |
+|------|------|------|
+| `NoWrongLogout` | 不変条件 | 有効なセッション（`ValidSession`）の認証 cookie を、どの action も消さない |
+| `EventuallySettles` | 時相 | 遷移がいずれ止まり、表示中のページでブラウザ側のセッション判定が済む（`<>[](req = "none" /\ clientChecked)`） |
+
+`ValidSession` は、cookie が `fresh`、または `expired` でリフレッシュトークンが使えること。`StrictValidity` が真なら、`keyRevoked` でリフレッシュトークンが使える場合も含める。
+
+`EventuallySettles` は、サーバーの処理（`Server`）とブラウザのセッション判定（`ClientCheck`）に弱公平性を置いて検査する。ユーザーの遷移と環境の事象は、cfg の `Max*` の回数で止まる。
+
+## 設定と期待する判定
+
+| 設定 | `StockItemsRoute` | `ClearCookieOnRedirect` | `KeyUnavailableStatus` | `AllowRateLimit` | `StrictValidity` | 検査する性質 | 期待 |
+|------|------|------|------|------|------|------|------|
+| `Current` | cookieOnly | TRUE | 503 | FALSE | FALSE | `TypeOK`、`NoWrongLogout`、`EventuallySettles` | pass |
+| `Incident260` | middleware | FALSE | 503 | FALSE | FALSE | `EventuallySettles` | fail |
+| `Incident309` | cookieOnly | TRUE | 401 | FALSE | FALSE | `NoWrongLogout` | fail |
+| `CurrentRateLimit` | cookieOnly | TRUE | 503 | TRUE | FALSE | `NoWrongLogout` | fail（既知の穴 A） |
+| `CurrentKeyRevoked` | cookieOnly | TRUE | 503 | FALSE | TRUE | `NoWrongLogout` | fail（既知の穴 B） |
+| `NoClearCurrentRoute` | cookieOnly | FALSE | 503 | FALSE | FALSE | `TypeOK`、`NoWrongLogout`、`EventuallySettles` | pass |
+
+fail を期待する設定には、破れるはずの性質だけを書く。TLC は最初に見つけた破れで止まるので、ほかの性質も書くと、別の性質の破れで「期待どおり fail」になりうるため。
+
+上限はどの設定も `MaxNavigations = 2`、`MaxExpiries = 2`、`MaxKeyRevocations = 1`、`MaxAuthChanges = 2`、`MaxRefreshRevocations = 1`。`Current` は約 6,700 状態で、1 秒ほどで終わる。
+
+## action と実装の対応
+
+| action | 実装 | モデルでの扱い |
+|--------|------|---------------|
+| `ServeProtected`（`Middleware`） | `frontend/src/middleware.ts` の `middleware`、`classifySessionResult` | `Claims` で 3 判定。未認証なら `/login` へ。`ClearCookieOnRedirect` が真なら cookie を消す（`AUTH_TOKEN_COOKIE_PATTERN` のループ） |
+| `ServeStockRoute` | `frontend/src/lib/authRedirects.ts` の `stockItemsLoginRedirects`（`next.config.ts` の redirects）、`middleware.ts` の `config.matcher`（`stock-items$` を除外） | cookieOnly: cookie が無いときだけ `/login`。middleware（#260 当時）: `Middleware` と同じ |
+| `ServeSsr`、`GoApi` | `frontend/src/app/stock-items/getInitialStockItems.ts` の `getInitialStockItems`、`backend/middleware/auth.go` の `NewJWTAuth`、`backend/middleware/keyfunc.go` の `NewKeyStoreFirstKeyfunc` | cookie が無いか期限切れなら API を呼ばずに表示。401 なら `/auth/clear-session` へ。200 と 503 は表示。鍵を解決できないときの応答が `KeyUnavailableStatus`（`ErrSigningKeyUnavailable` → 503） |
+| `ServeClearSession` | `frontend/src/app/auth/clear-session/route.ts` の `GET` | cookie を消して `/login` へ |
+| `ServeLogin` | `middleware.ts` の `EXCLUDED_PATHS` | `/login` は middleware を通らずに表示 |
+| `ClientCheck` | `frontend/src/contexts/AuthContext.tsx` の `getSession()` の effect、`frontend/src/app/login/page.tsx` の `LoginContent` の `router.push("/stock-items")`、`frontend/src/components/AuthGuard.tsx` | ページの表示後に一度だけ判定する。`/login` でセッションありなら `/stock-items` へ。ほかのページは自動で遷移しない（`AuthGuard` の `/no-group` への push はグループの扱いなので、モデルの外） |
+| `Navigate` | ユーザーの操作 | `/stock-items` か保護ページを開く（`MaxNavigations` 回まで） |
+| `Expire`、`RevokeKey`、`ChangeAuth`、`RevokeRefreshToken` | 環境 | 期限切れ、鍵の失効、Supabase Auth の状態の変化、リフレッシュトークンの失効（それぞれ上限まで） |
+
+まとめた点（design.md の Risks を参照）:
+- `getSession()`、`onAuthStateChange`、スライディング更新、通信が戻ったときの更新のやり直しは、`ClientCheck` 1 つにまとめた
+- 「鍵を解決できない」は、Go API が非決定的に選ぶ。JWKS のキャッシュと再取得の制限は 2 段目でモデル化する
+- 期限切れは `fresh` からだけ起きる（`keyRevoked` のトークンの期限切れは扱わない）
+
+## auth-js の挙動（2.120.0）
+
+モデルは `frontend/node_modules/@supabase/auth-js` 2.120.0 の挙動を前提にする。auth-js の版を上げる PR では、この表を見直す。
+
+| 呼び出し | cookie | Supabase Auth | 結果 |
+|---------|--------|--------|------|
+| middleware の `getClaims()` | none | 問わない | 未認証（データなし、エラーなし） |
+| 同上 | fresh | 問わない | 認証済み（手元の JWKS で検証） |
+| 同上 | forged | 問わない | 未認証（`AuthInvalidJwtError`） |
+| 同上 | keyRevoked | up / rateLimited | 未認証（`fetchJwk` が鍵を見つけられず `getUser()` に回り、`AuthApiError`） |
+| 同上 | keyRevoked | down | 判定不能 |
+| 同上 | expired | up かつリフレッシュトークンが有効 | 更新して cookie を fresh にし、認証済み |
+| 同上 | expired | up かつリフレッシュトークンが無効、または rateLimited | auth-js が cookie を消し、未認証 |
+| 同上 | expired | down | 判定不能（cookie は残る） |
+| ブラウザの `getSession()` | fresh / keyRevoked / forged | 問わない | セッションあり（`expires_at` だけを見る） |
+| 同上 | expired | middleware と同じ | 更新できれば fresh。拒否なら auth-js が cookie を消してセッションなし。down なら未確認（cookie は残り、セッションは null） |
+
+429 が拒否になるのは、`lib/fetch.js` の `NETWORK_ERROR_CODES`（500〜504、520〜530）に 429 が無く、`AuthRetryableFetchError` にならないため。
+
+## 反例の読み方
+
+`check.sh` は TLC のログを一時ディレクトリに残し、最後の行に場所を出す。`<設定>.log` の `State N: <action 名 ...>` が反例の各手順で、その下に変数の値が並ぶ。時相の性質の反例は `Back to state N` で終わり、そこから先がずっと繰り返す（ループ）。
+
+見る変数は `cookie`、`req`（処理中の遷移）、`loc`（表示中のページ）、`wrongLogout`。
+
+### Incident260（#260）
+
+```
+cookie=keyRevoked, auth=up のまま
+  Navigate        req=stock
+  ServeStockRoute middleware が未認証と判定、cookie は残す   req=login
+  ServeLogin      loc=login, req=none        ← ここに戻る
+  ClientCheck     getSession() はセッションあり → req=stock
+  ServeStockRoute 再び req=login
+  Back to state ServeLogin
+```
+
+cookie が残る → ブラウザが自分のセッションありと判定して `/stock-items` へ戻す → middleware が再び `/login` へ送る、の繰り返し。
+
+### Incident309（#309）
+
+```
+cookie=fresh
+  ServeStockRoute cookie があるので通す       req=ssr
+  ServeSsr        Go API が鍵を解決できず 401   req=clear
+  ServeClearSession cookie を消す              wrongLogout=TRUE
+```
+
+### CurrentRateLimit（既知の穴 A）
+
+```
+cookie=expired, refreshable=TRUE, auth=rateLimited
+  ServeProtected  getClaims() の更新が 429、auth-js が cookie を消す   wrongLogout=TRUE
+```
+
+### CurrentKeyRevoked（既知の穴 B）
+
+```
+cookie=keyRevoked, refreshable=TRUE, auth=up
+  ServeProtected  getClaims() が更新を試さずに未認証、middleware が cookie を消す   wrongLogout=TRUE
+```
+
+## 既知の穴
+
+穴を塞いだら、`expect.tsv` のその設定の期待を pass に変える。
+
+| 穴 | 設定 | Issue |
+|----|------|-------|
+| A: トークンの更新に Supabase Auth が 429 を返すと、auth-js が拒否として扱って cookie を消す。期限切れでも更新できたはずのユーザーが、どのページでもログアウトされる | `CurrentRateLimit` | TODO(issue) |
+| B: 鍵の失効に遭った期限内のトークンは、middleware が更新を試さずに未認証と判定する。リフレッシュトークンが有効でもログインし直しになる | `CurrentKeyRevoked` | TODO(issue) |
+
+## `NoClearCurrentRoute` の結果
+
+`Current` から、middleware が `/login` へ送るときの cookie の削除（#266）だけを外した設定。結果は pass（両方の性質が成り立つ）。
+
+いまの `/stock-items` は middleware を通らない。keyRevoked のまま `/login` に戻っても、ブラウザが `/stock-items` へ送り、SSR は Go API の 503 でページを表示して止まる。forged なら SSR が 401 を受けて `/auth/clear-session` が cookie を消す。そのため、#266 の削除は、いまは二重の守りになっている。ただし keyRevoked の場合、ユーザーは在庫を取れない `/stock-items` に留まる（ループではないが、ログインし直しの導線は出ない）。`/stock-items` を再び middleware に通すなら、この削除は必須に戻る（`Incident260` がその組み合わせ）。

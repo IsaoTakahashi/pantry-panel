@@ -1,0 +1,9 @@
+frontend/src/middleware.ts	c44f7d3d963169581d9c10bbd2a2926cd2db93f4
+frontend/src/lib/authRedirects.ts	2f3159eb8aec5bf4bcf10b3338abdc23667fe6c6
+frontend/src/app/stock-items/getInitialStockItems.ts	9abe3a683dcdd67fea064ba2f7bdc5580c66f2b4
+frontend/src/app/auth/clear-session/route.ts	3fe5b7dd163e7f81176e6046891307abbcce818f
+frontend/src/app/login/page.tsx	ed29e547776c67d2d7266e92806f62339c821e06
+frontend/src/contexts/AuthContext.tsx	d1b096ecc13e21d1f0e027fd2f33e9bd49096c6d
+frontend/src/components/AuthGuard.tsx	cde5dd625c79f06a38cd72c1eaa8e8223e912654
+backend/middleware/auth.go	5b9f0a45d2aa57d12ff0f724aabf2448974f5811
+backend/middleware/keyfunc.go	4313a393e3888cb089c77ac6fb6129ef54fe4ea7
