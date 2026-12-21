@@ -1,6 +1,10 @@
 "use client";
 
-import type { Session, User } from "@supabase/supabase-js";
+import {
+  isAuthRetryableFetchError,
+  type Session,
+  type User,
+} from "@supabase/supabase-js";
 import { useRouter } from "next/navigation";
 import {
   createContext,
@@ -17,7 +21,7 @@ import {
 } from "@/lib/activeGroupCookie";
 import { fetchMyGroups } from "@/lib/authApi";
 import { clearStockItemsPageCache } from "@/lib/stockItemsPageCache";
-import { getSupabaseClient } from "@/lib/supabaseClient";
+import { getSupabaseClient, refreshAccessToken } from "@/lib/supabaseClient";
 import {
   shouldRefreshAccessToken,
   slidingRefreshMinIntervalSeconds,
@@ -59,6 +63,10 @@ type AuthContextValue = {
   // このとき group は null のまま。書き込みは推測グループへ送られ、可否はバックエンドの
   // 所属確認で決まる（#182 以降の挙動）。拒否（403）されたら refreshGroup で取り直す。
   groupsUnconfirmed: boolean;
+  // 保存したセッションはあるが、期限切れで更新が通信エラーになり、セッションを確定
+  // できていない間 true（#374）。session は null のまま。推測グループ（initialGroupId）
+  // がある限り、AuthGuard は保存済みの中身を出し続け、通信が戻ったら更新をやり直す。
+  sessionUnconfirmed: boolean;
   signInWithGoogle: (next?: string) => Promise<void>;
   signOut: () => Promise<void>;
   refreshGroup: () => Promise<void>;
@@ -74,6 +82,7 @@ const AuthContext = createContext<AuthContextValue>({
   initialAuthenticated: false,
   loading: true,
   groupsUnconfirmed: false,
+  sessionUnconfirmed: false,
   signInWithGoogle: async () => {},
   signOut: async () => {},
   refreshGroup: async () => {},
@@ -106,6 +115,9 @@ export function AuthProvider({
   );
   const [loading, setLoading] = useState(true);
   const [groupsUnconfirmed, setGroupsUnconfirmed] = useState(false);
+  const [sessionUnconfirmed, setSessionUnconfirmed] = useState(false);
+  // 非同期の更新やり直し・acceptSession が、再描画を待たず最新の未確認を読むために ref でも持つ。
+  const sessionUnconfirmedRef = useRef(false);
   // 最新の initialGroupId を loadGroups から読む（依存配列に入れて再取得を誘発しない）。
   const initialGroupIdRef = useRef(initialGroupId);
   initialGroupIdRef.current = initialGroupId;
@@ -195,6 +207,25 @@ export function AuthProvider({
     [applyGroups],
   );
 
+  // セッションが入ったとき（TOKEN_REFRESHED / SIGNED_IN / 読み直し）の共通処理。
+  // 未確認から入るときは loading を true に戻してから未確認を解く。未確認の間は
+  // loading=false なので、そのままだと所属の取得前に session && !group になり、
+  // AuthGuard が /no-group へ移してしまう。loadGroups が所属を反映して loading を解く。
+  const acceptSession = useCallback(
+    (s: Session) => {
+      if (sessionUnconfirmedRef.current) {
+        setLoading(true);
+        sessionUnconfirmedRef.current = false;
+        setSessionUnconfirmed(false);
+      }
+      setSession(s);
+      setUser(s.user ?? null);
+      // loadGroups が applyGroups 後に loading を解除する。
+      loadGroups(s.access_token);
+    },
+    [loadGroups],
+  );
+
   useEffect(() => {
     let cancelled = false;
     getSupabaseClient().then((client) => {
@@ -203,37 +234,48 @@ export function AuthProvider({
         setLoading(false);
         return;
       }
-      client.auth.getSession().then(({ data: { session: s } }) => {
+      client.auth.getSession().then(({ data: { session: s }, error }) => {
         if (cancelled) return;
-        setSession(s);
-        setUser(s?.user ?? null);
         if (s) {
-          // loadGroups が applyGroups 後に loading を解除する。
-          loadGroups(s.access_token);
-        } else {
-          setLoading(false);
+          acceptSession(s);
+          return;
         }
+        setSession(null);
+        setUser(null);
+        // 期限切れで更新が通信エラーだった（保存したセッションは残っている）。
+        // セッションなしとは扱わず、未確認として保存済みの中身を出す。
+        if (isAuthRetryableFetchError(error)) {
+          sessionUnconfirmedRef.current = true;
+          setSessionUnconfirmed(true);
+        }
+        setLoading(false);
       });
     });
     return () => {
       cancelled = true;
     };
-  }, [loadGroups]);
+  }, [acceptSession]);
 
   useEffect(() => {
     let cancelled = false;
     let sub: { unsubscribe: () => void } | undefined;
     getSupabaseClient().then((client) => {
       if (cancelled || !client) return;
-      sub = client.auth.onAuthStateChange((_event, s) => {
+      sub = client.auth.onAuthStateChange((event, s) => {
         if (s) {
-          setSession(s);
-          setUser(s.user ?? null);
           // セッションありの場合は loadGroups が applyGroups 後に loading を解除する。
           // ここで無条件に setLoading(false) すると group=null のまま loading が
           // 倒れ、AuthGuard が起動時の group 取得待ち中に誤って /no-group へ飛ばす。
-          loadGroups(s.access_token);
+          acceptSession(s);
         } else {
+          // INITIAL_SESSION(null) は起動時の getSession() の結果より先に届く
+          // （auth-js 2.120.0 で確認）。null の扱い（セッションなし / 未確認）は
+          // getSession() の結果が決めるので、ここでは何もしない。消してしまうと、
+          // 両者の間に描画が入ったとき「ログインが必要です」が一瞬出る。
+          // SIGNED_OUT は全部消し、未確認も解く。
+          if (event === "INITIAL_SESSION") return;
+          sessionUnconfirmedRef.current = false;
+          setSessionUnconfirmed(false);
           setSession(null);
           setUser(null);
           loadedTokenRef.current = null;
@@ -249,7 +291,49 @@ export function AuthProvider({
       cancelled = true;
       sub?.unsubscribe();
     };
-  }, [loadGroups]);
+  }, [acceptSession]);
+
+  // セッションを確定できていない間、通信が戻ったか画面が表示に戻ったら、トークンの
+  // 更新をやり直す（同時に 2 本は走らせない）。通った場合、通常は TOKEN_REFRESHED が
+  // 届いて acceptSession が走る。届かなければ（別タブが先に更新した場合など）
+  // 保存されたセッションを読み直す。拒否されたら未確認を解き、ログインが必要な表示にする。
+  useEffect(() => {
+    if (!sessionUnconfirmed) return;
+    let cancelled = false;
+    let inFlight = false;
+    const retry = async () => {
+      if (inFlight) return;
+      inFlight = true;
+      try {
+        const result = await refreshAccessToken();
+        if (cancelled || !sessionUnconfirmedRef.current) return;
+        if (result.kind === "refreshed") {
+          const client = await getSupabaseClient();
+          const { data } = (await client?.auth.getSession()) ?? {
+            data: { session: null },
+          };
+          if (cancelled || !sessionUnconfirmedRef.current) return;
+          if (data.session) acceptSession(data.session);
+        } else if (result.kind === "denied") {
+          sessionUnconfirmedRef.current = false;
+          setSessionUnconfirmed(false);
+        }
+      } finally {
+        inFlight = false;
+      }
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") void retry();
+    };
+    const onOnline = () => void retry();
+    window.addEventListener("online", onOnline);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      cancelled = true;
+      window.removeEventListener("online", onOnline);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
+  }, [sessionUnconfirmed, acceptSession]);
 
   const accessTokenForGroups = session?.access_token;
   // 圏外で所属を確定できなかったとき、通信が戻ったか画面が表示に戻ったら、
@@ -372,6 +456,8 @@ export function AuthProvider({
     setGroups([]);
     setGroup(null);
     setGroupsUnconfirmed(false);
+    sessionUnconfirmedRef.current = false;
+    setSessionUnconfirmed(false);
     setInitialGroupId(undefined);
     if (typeof window !== "undefined") {
       localStorage.removeItem(ACTIVE_GROUP_KEY);
@@ -422,6 +508,7 @@ export function AuthProvider({
         initialAuthenticated,
         loading,
         groupsUnconfirmed,
+        sessionUnconfirmed,
         signInWithGoogle,
         signOut,
         refreshGroup,

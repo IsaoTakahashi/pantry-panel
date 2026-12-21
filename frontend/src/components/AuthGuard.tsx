@@ -12,6 +12,7 @@ export default function AuthGuard({ children }: { children: React.ReactNode }) {
     initialAuthenticated,
     loading,
     groupsUnconfirmed,
+    sessionUnconfirmed,
   } = useAuth();
   const router = useRouter();
   const authEnabled = Boolean(
@@ -46,8 +47,10 @@ export default function AuthGuard({ children }: { children: React.ReactNode }) {
   // トークン失効等）に Issue #261 の受動的セッション喪失フォールバックへ
   // 到達できなくなる。loading===false になった後は実 session を要求することで、
   // そのケースの挙動を本ブランチ以前と一致させる。
+  // sessionUnconfirmed（期限切れ＋圏外で session を確定できない間）も中身を出す。
+  // 推測グループがなければ保存済みの一覧も出せないので、ログインが必要な表示にする。
   if (
-    (session || (initialAuthenticated && loading)) &&
+    (session || (initialAuthenticated && loading) || sessionUnconfirmed) &&
     (group || initialGroupId)
   )
     return <>{children}</>;
