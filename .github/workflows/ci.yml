@@ -90,6 +90,10 @@ jobs:
           cache: true
           cache-dependency-path: backend/go.sum
 
+      # go.mod / go.sum が go mod tidy の結果と一致しているか（#395）。
+      - name: go mod tidy
+        run: go mod tidy -diff
+
       - name: Lint
         uses: golangci/golangci-lint-action@v9
         with:
