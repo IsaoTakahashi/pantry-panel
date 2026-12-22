@@ -51,7 +51,7 @@ tools/tla/
 tools/auth-session/
   model/AuthSession.tla
   model/<設定>.cfg
-  expect.tsv      # 設定名<TAB>pass|fail
+  expect.tsv      # 設定名<TAB>pass|fail<TAB>性質（D3）
   covered.tsv     # 実装ファイルのパス<TAB>git hash-object の値
   README.md       # 対応表（action ↔ ファイル・関数）と、反例の読み方
 ```
@@ -76,6 +76,12 @@ tools/auth-session/
 | jar のハッシュ不一致などの基盤のエラー | 3 |
 
 `stock-items-sync/check.sh` と同じく、判定は TLC の出力から読む。`No error has been found` なら pass、`is violated` または `Temporal properties were violated` なら fail、どちらも無ければ error。
+
+`expect.tsv` の 1 行は `設定名<TAB>pass|fail<TAB>性質`。判定だけでなく、どの性質で決まったかも照合する（fail を期待する設定が、別の性質の破れで「期待どおり」にならないように）。
+
+- pass: 3 列目はカンマ区切りの性質の一覧。cfg の `INVARIANT(S)` と `PROPERTY/PROPERTIES` に全部あることを確かめる
+- fail: 3 列目は破れるはずの性質 1 つ。不変条件なら、TLC の `Invariant <名前> is violated` の名前と照合する。時相の性質は、TLC が名前を出さないので、その性質が cfg のただ 1 つの `PROPERTY` であることを求める。2 つ以上あれば食い違い（1）にする
+- 3 列目が無い、または fail に 2 つ以上書いた行は、基盤のエラー（3）。mise で java を起動できないときも、TLC を走らせる前に 3 で止める
 
 ### D4: CI
 
@@ -103,6 +109,8 @@ tools/auth-session/
 - `loc`: ブラウザが表示中のページ（`"login"`、`"stock"`、`"protected"`）
 - `req`: 処理中の遷移（なし、または行き先）。ブラウザは 1 度に 1 つだけ遷移する
 - `clientChecked`: 表示中のページで、ブラウザ側のセッション判定が済んだか
+- `clientSession`: その判定でセッション（API を呼ぶアクセストークン）が得られたか
+- `clientFetched`: `/stock-items` で、クライアントの取得が済んだか
 - 環境の事象の残り回数: 期限切れ、鍵の失効、Auth の状態の変化、リフレッシュトークンの失効。それぞれに上限の定数を置く
 - 記録用: `wrongLogout`（有効なセッションの cookie が消えた）
 
@@ -116,32 +124,40 @@ tools/auth-session/
 
 | 呼び出し | cookie | `auth` | 結果 |
 |---------|--------|--------|------|
-| middleware の `getClaims()` | fresh | 問わない | 認証済み（手元の JWKS で検証） |
-| 同上 | forged | 問わない | 未認証（`AuthInvalidJwtError`） |
-| 同上 | keyRevoked | up / rateLimited | 未認証（`fetchJwk` が鍵を見つけられず `getUser()` に回り、その応答が `AuthApiError`） |
+| middleware の `getClaims()` | none | 問わない | 未認証 |
+| 同上 | fresh | 問わない（JWKS をキャッシュ済み） | 認証済み（手元の JWKS で検証） |
+| 同上 | fresh | JWKS が未取得かキャッシュ切れ（`fetchJwk` が `/.well-known/jwks.json` を取りに行く） | up なら認証済み、down なら判定不能、rateLimited なら未認証（429 は `AuthApiError`） |
+| 同上 | forged | JWKS をキャッシュ済み、または取得が up | 未認証（`AuthInvalidJwtError`） |
+| 同上 | forged | JWKS の取得が down / rateLimited | down なら判定不能、rateLimited なら未認証 |
+| 同上 | keyRevoked | up / rateLimited | 未認証（kid はキャッシュに無いので取りに行く。up なら鍵が見つからず `getUser()` に回り、その応答が `AuthApiError`。rateLimited なら JWKS の取得が `AuthApiError`） |
 | 同上 | keyRevoked | down | 判定不能 |
 | 同上 | expired | up かつ `refreshable` | 更新して cookie を fresh にし、認証済み |
 | 同上 | expired | up かつ ¬`refreshable`、または rateLimited | auth-js が cookie を消し、未認証 |
 | 同上 | expired | down | 判定不能（cookie は残る） |
 | ブラウザの `getSession()` | fresh / keyRevoked / forged | 問わない | セッションあり（`expires_at` だけを見て、署名は見ない） |
 | 同上 | expired | middleware と同じ | 更新できれば fresh。拒否（¬`refreshable`、rateLimited）なら auth-js が cookie を消してセッションなし。down なら未確認（cookie は残り、セッションは null） |
+| `refreshSession()`（`refreshAccessToken`） | 問わない | up かつ `refreshable` / down / それ以外 | refreshed（fresh）/ offline / denied。拒否でセッションを消すのは、アクセストークンが期限切れのときだけ |
+| `signOut()`（scope global） | 問わない | up / それ以外 | セッションを消す / 消さない（ログアウトの要求が 401・403・404 以外で失敗すると、エラーを返して終わる） |
+
+middleware の JWKS をキャッシュ済みかは、呼び出しごとに非決定的に選ぶ。
 
 **action**
 - ブラウザ: ユーザーが `/stock-items` か保護ページを開く（有限回）
-- ブラウザ: ページの表示後に一度、`getSession()` を走らせる（`clientChecked` を立てる）。`/login` でセッションありなら `/stock-items` へ遷移する（`LoginContent` の push）。ほかのページでは自動の遷移をしない（`AuthGuard` は案内を出すだけ。グループの有無は扱わない）
-- サーバー: 保護ページ。middleware の `getClaims()` を上の表で決める。未認証なら `/login` へ送り、定数 `ClearCookieOnRedirect` が真なら cookie を消す
+- ブラウザ: ページの表示後に一度、`getSession()` を走らせる（`clientChecked` を立てる）。`/login` でセッションありなら `/stock-items` へ遷移する（`LoginContent` の push）。保護ページでは、表示を続けるか `/stock-items` へ移るかを非決定的に選ぶ（`/invite` は owner でなければ、セッションが無くても push する）。`/stock-items` では自動の遷移をしない（`AuthGuard` の `/no-group` への push はグループの扱いなので扱わない）
+- ブラウザ: `/stock-items` の表示後、セッションがあれば一度、Go API から取得する（`useStockItems`）。401 なら `refreshSession()` を 1 回試す。offline なら何もしない。refreshed なら取り直し（再び Go API）、それも 401 なら signOut。denied でも signOut。signOut は上の表のとおり cookie を消し（Supabase Auth が up のときだけ）、`/login` へ replace する。実装では、この経路は保存済みの古い一覧を表示しているとき（`handleStaleRejection`）だけ通るが、モデルはどの取得でも通りうるとする
+- サーバー: 保護ページ。middleware の `getClaims()` を上の表で決める。未認証なら `/login` へ送り、定数 `ClearCookieOnRedirect` が真なら cookie を消す。通したら、ページを表示するか、`/` なら `/stock-items` へ送る（`app/page.tsx` のサーバー側の redirect）
 - サーバー: `/stock-items`。定数 `StockItemsRoute` が `"cookieOnly"`（現行）なら、cookie が無いときだけ `/login` へ。`"middleware"`（#260 当時）なら保護ページと同じ判定をする。通ったら SSR へ
 - サーバー: SSR。expired なら Go API を呼ばずに null。ほかは Go API の応答で決める。401 なら `/auth/clear-session`（cookie を消して `/login`）。200 と 503 ならページを表示する
-- Go API（抽象）: fresh なら 200、または「鍵を解決できない」。keyRevoked も「鍵を解決できない」。forged なら 401。「鍵を解決できない」ときの応答は定数 `KeyUnavailableStatus`（現行 503、#309 当時 401）
+- Go API（抽象）: fresh なら 200、または「鍵を解決できない」。keyRevoked も「鍵を解決できない」（Go の鍵ストアが失効前の鍵を持っていれば 200 もありうるが、cookie を消す経路が増えないので入れない）。forged なら 401（kid が既知）か「鍵を解決できない」（kid が未知）。expired なら 401（クライアントの取得だけが送りうる）。「鍵を解決できない」ときの応答は定数 `KeyUnavailableStatus`（現行 503、#309 当時 401）
 - 環境: 期限切れ（fresh → expired）、鍵の失効（fresh → keyRevoked）、Auth の状態の変化（`"rateLimited"` に入れるのは定数 `AllowRateLimit` が真のときだけ）、リフレッシュトークンの失効。どれも有限回
 
-`wrongLogout` は、どの action であれ（middleware、`/auth/clear-session`、auth-js）、`ValidSession` が成り立つ状態で cookie を消したら立てる。
+`wrongLogout` は、どの action であれ（middleware、`/auth/clear-session`、auth-js、クライアントの signOut）、`ValidSession` が成り立つ状態で cookie を消したら立てる。同じ action の中で更新して有効になったセッションを消した場合も数える。
 
 「鍵を解決できない」は、1 段目では Go API が非決定的に選ぶ。2 段目で、JWKS のキャッシュと再取得の制限から決まるように差し替える。そのため #309 は、1 段目では「鍵を解決できないことがある」という前提のもとで再現する。2 段目で、その前提がどういう順序で起きるかまで再現する。「未認証のユーザーにデータを返さない」も 2 段目で検査する。1 段目の抽象では Go API が「fresh のときだけ 200」と決めているので、破れる経路が無く、検査にならない。
 
 **性質**
 - `NoWrongLogout == ~wrongLogout`（不変条件）
-- `EventuallySettles == <>[](req = "none" ∧ clientChecked)`。ブラウザとサーバーの action に弱公平性を置く。ユーザーの遷移と環境の事象は有限回なので、遷移が止まるかは、ブラウザの自動遷移とサーバーのリダイレクトだけで決まる
+- `EventuallySettles == <>[](req = "none" ∧ clientChecked)`。ブラウザ（判定とクライアントの取得）とサーバーの action に弱公平性を置く。ユーザーの遷移と環境の事象は有限回なので、遷移が止まるかは、ブラウザの自動遷移とサーバーのリダイレクトだけで決まる
 
 **設定**
 
@@ -156,7 +172,7 @@ tools/auth-session/
 
 列は順に `StockItemsRoute`、`ClearCookieOnRedirect`、`KeyUnavailableStatus`、`AllowRateLimit`、`StrictValidity`。
 
-- 既知の穴 A: トークンの更新に Supabase Auth が 429 を返すと、auth-js が拒否として扱って cookie を消す。期限切れでも更新できたはずのユーザーが、どのページでもログアウトされる
+- 既知の穴 A: トークンの更新に Supabase Auth が 429 を返すと、auth-js が拒否として扱って cookie を消す。期限切れでも更新できたはずのユーザーが、どのページでもログアウトされる。JWKS の取得が 429 になった場合も、`getClaims()` が未認証を返し、middleware が期限内のトークンの cookie を消す（TLC の最短の反例はこちら）
 - 既知の穴 B: 鍵の失効に遭った期限内のトークンは、middleware が更新を試さずに未認証と判定する。リフレッシュトークンが有効でもログインし直しになる
 - A と B はそれぞれ Issue にし、`expect.tsv` と README からリンクする。穴を塞いだら、その設定の期待を pass に変える
 - `NoClearCurrentRoute` は、現行の経路で middleware の cookie の削除を外した設定。いまの `/stock-items` は middleware を通らないので、keyRevoked のまま `/login` に戻っても、`/stock-items` の SSR は 503 で表示して止まる見込み。そうなれば、#266 の削除は今は二重の守りだと分かる。結果を README に記録し、期待もその結果に合わせる
