@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -25,14 +26,19 @@ import (
 // compared as a plain string.
 
 // Distribution (rapid default 100 trials per property). Minimum count per class
-// over 30 runs (same-named classes in different properties are merged): string is
-// empty 5, wantToBuy null 5, absent and empty body 6, raw string with a literal
-// null 6 (handler: 9), array containing null 7, wantToBuy true 10, invalid object
-// 11, null after a value of name/category/wantToBuy 11, every other class 11 or
-// more. All stay above 3.
+// over 30 runs (30 回実行の最小; same-named classes in different properties are
+// merged): array containing null 4, literal null in the raw text 5 (B-1 and
+// handler), escaped surrogate pair 6, string is "null" 6, wantToBuy is null 6,
+// invalid object 7, string is empty 7, every other class 8 or more (escaped
+// slash and the rest well above). A reviewer's 500 runs, before the escaper and
+// generator weights were changed, gave lower minima: string is empty 3, array
+// containing null 4, wantToBuy is null 4, literal null in the raw text 4, every
+// other class 5 or more.
+
+type field int
 
 const (
-	fName = iota
+	fName field = iota
 	fCategory
 	fWant
 	fImage
@@ -50,6 +56,7 @@ const (
 	kNum
 	kObj
 	kArr
+	kInvalid // only as a request to drawBody: "any invalid type", drawn per pair
 )
 
 // val is the model of one JSON value. s is the string for kStr.
@@ -60,14 +67,18 @@ type val struct {
 
 func (v val) hasValue() bool { return v.kind == kStr || v.kind == kTrue || v.kind == kFalse }
 
-func (v val) invalidImage() bool { return v.kind >= kTrue && v.kind != kStr && v.kind != kNull }
+// invalidImage reports whether v is a JSON type imageUrl does not accept.
+func (v val) invalidImage() bool {
+	return v.kind == kTrue || v.kind == kFalse || v.kind == kNum || v.kind == kObj || v.kind == kArr
+}
 
 // pair is one "key": value member of a body.
 type pair struct {
-	field     int
+	field     field
 	key       string
 	v         val
 	text      string // JSON text of the value
+	forms     escForms
 	canonical bool
 }
 
@@ -78,7 +89,7 @@ type body struct {
 	last  [4]int // index of the last pair of each field, -1 when absent
 }
 
-func (b body) earlier(f int) []pair {
+func (b body) earlier(f field) []pair {
 	var out []pair
 	for i, p := range b.pairs {
 		if p.field == f && i != b.last[f] {
@@ -88,7 +99,7 @@ func (b body) earlier(f int) []pair {
 	return out
 }
 
-func (b body) hasEarlier(f int, ok func(val) bool) bool {
+func (b body) hasEarlier(f field, ok func(val) bool) bool {
 	for _, p := range b.earlier(f) {
 		if ok(p.v) {
 			return true
@@ -121,6 +132,12 @@ var (
 		rapid.SampledFrom(specialStrs),
 		rapid.StringOf(rapid.SampledFrom(trickyRunes)),
 		rapid.Just("null"),
+		rapid.Just(""),
+		rapid.Just("https://example.com/a/b.png"),
+		rapid.Just("https://example.com/a/b.png"),
+		rapid.Just("null"),
+		rapid.StringOfN(rapid.SampledFrom([]rune{'/', 'a', '😀'}), 1, 6, -1),
+		rapid.StringOfN(rapid.SampledFrom([]rune{'/', 'a', '😀'}), 1, 6, -1),
 	)
 )
 
@@ -133,9 +150,13 @@ func isUnknownKey(k string) bool {
 	return true
 }
 
+// escForms records which escape forms jsonString used.
+type escForms struct{ slash, bmp, surrogate bool }
+
 // jsonString escapes s as a JSON string literal, choosing the form per rune
-// (literal, short escape, \uXXXX, surrogate pair).
-func jsonString(t *rapid.T, s string) string {
+// (literal, short escape, \uXXXX, surrogate pair), and reports the forms used.
+func jsonString(t *rapid.T, s string) (string, escForms) {
+	var forms escForms
 	var sb strings.Builder
 	sb.WriteByte('"')
 	for _, r := range s {
@@ -149,7 +170,7 @@ func jsonString(t *rapid.T, s string) string {
 		case '\\':
 			opts = append(opts, `\\`)
 		case '/':
-			opts = append(opts, `\/`)
+			opts = append(opts, `\/`, `\/`)
 		case '\b':
 			opts = append(opts, `\b`)
 		case '\f':
@@ -168,16 +189,22 @@ func jsonString(t *rapid.T, s string) string {
 			hi, lo := 0xD800+(v>>10), 0xDC00+(v&0x3FF)
 			opts = append(opts, fmt.Sprintf(`\u%04x\u%04x`, hi, lo), fmt.Sprintf(`\u%04X\u%04X`, hi, lo))
 		}
-		// Literal 3 times in 4 when possible, so that raw text keeps a literal
-		// "null" often enough to catch a substring check on the raw bytes.
-		if opts[0] == string(r) && rapid.IntRange(0, 3).Draw(t, "literal") < 3 {
+		// ASCII letters stay literal 3 times in 4, so that raw text keeps a literal
+		// "null" often enough to catch a substring check on the raw bytes. Other
+		// characters pick uniformly so that rare forms (\/, surrogate pairs) show up.
+		isLetter := r < 0x80 && (r|0x20 >= 'a' && r|0x20 <= 'z')
+		if isLetter && rapid.IntRange(0, 3).Draw(t, "literal") < 3 {
 			sb.WriteString(opts[0])
 			continue
 		}
-		sb.WriteString(opts[rapid.IntRange(0, len(opts)-1).Draw(t, "escape")])
+		chosen := opts[rapid.IntRange(0, len(opts)-1).Draw(t, "escape")]
+		forms.slash = forms.slash || chosen == `\/`
+		forms.bmp = forms.bmp || (r <= 0xFFFF && strings.HasPrefix(chosen, `\u`))
+		forms.surrogate = forms.surrogate || (r > 0xFFFF && strings.HasPrefix(chosen, `\u`))
+		sb.WriteString(chosen)
 	}
 	sb.WriteByte('"')
-	return sb.String()
+	return sb.String(), forms
 }
 
 // drawJSON returns arbitrary JSON text, possibly nested.
@@ -194,7 +221,8 @@ func drawJSON(t *rapid.T, depth int) string {
 	case 2:
 		return numTextGen.Draw(t, "num")
 	case 3:
-		return jsonString(t, stringValGen.Draw(t, "str"))
+		text, _ := jsonString(t, stringValGen.Draw(t, "str"))
+		return text
 	case 4:
 		return "{}"
 	case 5:
@@ -206,38 +234,48 @@ func drawJSON(t *rapid.T, depth int) string {
 	}
 }
 
-// drawInvalidText returns the JSON text of a value that is not null or a
-// string: a number, a boolean, an object or an array. hasNull is true for
-// arrays that contain null.
-func drawInvalidText(t *rapid.T) (text string, k kind, hasNull bool) {
-	switch rapid.IntRange(0, 3).Draw(t, "invalidKind") {
-	case 0:
-		return numTextGen.Draw(t, "num"), kNum, false
-	case 1:
-		if rapid.Bool().Draw(t, "boolVal") {
-			return "true", kTrue, false
-		}
-		return "false", kFalse, false
-	case 2:
+// drawInvalidKind picks a JSON type that imageUrl does not accept.
+func drawInvalidKind(t *rapid.T) kind {
+	return rapid.SampledFrom([]kind{kNum, kTrue, kFalse, kObj, kArr}).Draw(t, "invalidKind")
+}
+
+// invalidText draws JSON text of kind k (number, boolean, object or array).
+// hasNull is true for arrays that contain null.
+func invalidText(t *rapid.T, k kind) (text string, hasNull bool) {
+	switch k {
+	case kNum:
+		return numTextGen.Draw(t, "num"), false
+	case kTrue:
+		return "true", false
+	case kFalse:
+		return "false", false
+	case kObj:
 		if rapid.Bool().Draw(t, "emptyObj") {
-			return "{}", kObj, false
+			return "{}", false
 		}
-		return `{"k":` + drawJSON(t, 1) + "}", kObj, false
+		return `{"k":` + drawJSON(t, 1) + "}", false
 	default:
-		switch rapid.IntRange(0, 6).Draw(t, "arrKind") {
+		switch rapid.IntRange(0, 8).Draw(t, "arrKind") {
 		case 0:
-			return "[]", kArr, false
-		case 1, 4, 5, 6:
-			return "[null]", kArr, true
+			return "[]", false
+		case 1, 4, 5, 6, 7, 8:
+			return "[null]", true
 		case 2:
-			return `["x"]`, kArr, false
+			return `["x"]`, false
 		default:
-			return "[" + drawJSON(t, 1) + "," + drawJSON(t, 1) + "]", kArr, false
+			return "[" + drawJSON(t, 1) + "," + drawJSON(t, 1) + "]", false
 		}
 	}
 }
 
-// drawValue draws the model and text for a value of kind k.
+// drawInvalidText draws an invalid kind and its JSON text.
+func drawInvalidText(t *rapid.T) (text string, k kind, hasNull bool) {
+	k = drawInvalidKind(t)
+	text, hasNull = invalidText(t, k)
+	return text, k, hasNull
+}
+
+// drawValue draws the model of a value of kind k (a string for kStr).
 func drawValue(t *rapid.T, k kind) val {
 	if k == kStr {
 		return val{kind: kStr, s: stringValGen.Draw(t, "str")}
@@ -245,25 +283,22 @@ func drawValue(t *rapid.T, k kind) val {
 	return val{kind: k}
 }
 
-func valText(t *rapid.T, v val) (string, val) {
+// valText returns the JSON text of v and the escape forms used.
+func valText(t *rapid.T, v val) (string, escForms) {
 	switch v.kind {
 	case kNull:
-		return "null", v
+		return "null", escForms{}
 	case kStr:
-		return jsonString(t, v.s), v
-	case kTrue:
-		return "true", v
-	case kFalse:
-		return "false", v
+		return jsonString(t, v.s)
 	default:
-		text, k, _ := drawInvalidText(t)
-		return text, val{kind: k}
+		text, _ := invalidText(t, v.kind)
+		return text, escForms{}
 	}
 }
 
 // drawFinal draws the last state of a field. mode 0: absent, mode 1: has a
 // value, otherwise any state.
-func drawFinal(t *rapid.T, f, mode int) kind {
+func drawFinal(t *rapid.T, f field, mode int) kind {
 	switch {
 	case mode == 0:
 		return kAbsent
@@ -281,10 +316,13 @@ func drawFinal(t *rapid.T, f, mode int) kind {
 // drawEarlier draws a value of a pair that a later pair of the same field
 // overrides. name / category / wantToBuy only get a valid type or null: another
 // type makes Bind fail (design.md 2.). imageUrl may be any JSON value.
-func drawEarlier(t *rapid.T, f int) val {
+func drawEarlier(t *rapid.T, f field) val {
 	switch f {
 	case fImage:
-		k := rapid.SampledFrom([]kind{kNull, kStr, kNull, kStr, kNum, kTrue, kFalse, kObj, kArr}).Draw(t, "earlierImage")
+		k := rapid.SampledFrom([]kind{kNull, kStr, kNull, kStr, kInvalid}).Draw(t, "earlierImage")
+		if k == kInvalid {
+			k = drawInvalidKind(t)
+		}
 		return drawValue(t, k)
 	case fWant:
 		return val{kind: rapid.SampledFrom([]kind{kNull, kTrue, kFalse}).Draw(t, "earlierWant")}
@@ -293,7 +331,7 @@ func drawEarlier(t *rapid.T, f int) val {
 	}
 }
 
-func drawKey(t *rapid.T, f int) (string, bool) {
+func drawKey(t *rapid.T, f field) (string, bool) {
 	c := spellings[f]
 	i := rapid.IntRange(0, len(c)).Draw(t, "spelling")
 	if i == len(c) {
@@ -303,7 +341,7 @@ func drawKey(t *rapid.T, f int) (string, bool) {
 }
 
 // drawBody builds a body whose last imageUrl pair has kind imgKind (kAbsent:
-// no imageUrl pair; kNum stands for "any invalid type", drawn per pair).
+// no imageUrl pair; kInvalid: an invalid type, drawn per pair).
 func drawBody(t *rapid.T, imgKind kind) body {
 	mode := rapid.SampledFrom([]int{0, 1, 2, 2, 2}).Draw(t, "mode")
 	dups := rapid.SampledFrom([]int{0, 1, 1, 2})
@@ -321,21 +359,16 @@ func drawBody(t *rapid.T, imgKind kind) body {
 		for i, n := 0, dups.Draw(t, "dups"); i < n; i++ {
 			key, canon := drawKey(t, f)
 			v := drawEarlier(t, f)
-			text, v := valText(t, v)
-			q = append(q, pair{field: f, key: key, v: v, text: text, canonical: canon})
+			text, forms := valText(t, v)
+			q = append(q, pair{field: f, key: key, v: v, text: text, forms: forms, canonical: canon})
 		}
 		key, canon := drawKey(t, f)
-		var v val
-		var text string
-		if f == fImage && k == kNum {
-			var ik kind
-			text, ik, _ = drawInvalidText(t)
-			v = val{kind: ik}
-		} else {
-			v = drawValue(t, k)
-			text, v = valText(t, v)
+		if k == kInvalid {
+			k = drawInvalidKind(t)
 		}
-		q = append(q, pair{field: f, key: key, v: v, text: text, canonical: canon})
+		v := drawValue(t, k)
+		text, forms := valText(t, v)
+		q = append(q, pair{field: f, key: key, v: v, text: text, forms: forms, canonical: canon})
 		queues = append(queues, q)
 	}
 	nUnknown := 0
@@ -495,14 +528,24 @@ func countShared(c tally, b body) {
 	c.add("null after a value of name/category/wantToBuy", dupNull)
 	c.add("non-canonical spelling of name/category/wantToBuy with a value", nonCanon)
 	c.add("name, category, wantToBuy all have a value",
-		b.final[fName].hasValue() && b.final[fCategory].hasValue() && b.final[fWant].hasValue())
+		b.othersAll(val.hasValue))
 	c.add("name, category, wantToBuy all absent",
-		b.final[fName].kind == kAbsent && b.final[fCategory].kind == kAbsent && b.final[fWant].kind == kAbsent)
+		b.othersAll(isAbsent))
 }
 
-func isStr(v val) bool  { return v.kind == kStr }
-func isNull(v val) bool { return v.kind == kNull }
-func isBad(v val) bool  { return v.invalidImage() }
+// othersAll reports whether the final state of name, category and wantToBuy
+// all satisfy ok.
+func (b body) othersAll(ok func(val) bool) bool {
+	return ok(b.final[fName]) && ok(b.final[fCategory]) && ok(b.final[fWant])
+}
+
+func (b body) othersAny(ok func(val) bool) bool {
+	return ok(b.final[fName]) || ok(b.final[fCategory]) || ok(b.final[fWant])
+}
+
+func isAbsent(v val) bool { return v.kind == kAbsent }
+func isStr(v val) bool    { return v.kind == kStr }
+func isNull(v val) bool   { return v.kind == kNull }
 
 func lastImageNonCanonical(b body) bool {
 	return b.last[fImage] >= 0 && !b.pairs[b.last[fImage]].canonical
@@ -527,7 +570,7 @@ func TestPropertyPatchImageURLAbsent(t *testing.T) {
 		b := drawBody(t, kAbsent)
 		near := false
 		for _, p := range b.pairs {
-			near = near || (p.field == fUnknown && containsStr(nearKeys, p.key))
+			near = near || (p.field == fUnknown && slices.Contains(nearKeys, p.key))
 		}
 		c.add("absent, only a near spelling of imageUrl", near)
 		c.add("absent, empty body", len(b.pairs) == 0)
@@ -544,8 +587,8 @@ func TestPropertyPatchImageURLNull(t *testing.T) {
 		b := drawBody(t, kNull)
 		c.add("null after a string", b.hasEarlier(fImage, isStr))
 		c.add("null, non-canonical spelling", lastImageNonCanonical(b))
-		c.add("null, other fields all have a value", b.final[fName].hasValue() && b.final[fCategory].hasValue() && b.final[fWant].hasValue())
-		c.add("null, other fields all absent", b.final[fName].kind == kAbsent && b.final[fCategory].kind == kAbsent && b.final[fWant].kind == kAbsent)
+		c.add("null, other fields all have a value", b.othersAll(val.hasValue))
+		c.add("null, other fields all absent", b.othersAll(isAbsent))
 		countShared(c, b)
 		checkAccepted(t, b)
 	})
@@ -559,13 +602,17 @@ func TestPropertyPatchImageURLString(t *testing.T) {
 		b := drawBody(t, kStr)
 		s := b.final[fImage].s
 		c.add("string after null", b.hasEarlier(fImage, isNull))
-		c.add("string after an invalid type", b.hasEarlier(fImage, isBad))
+		c.add("string after an invalid type", b.hasEarlier(fImage, val.invalidImage))
 		c.add("string, non-canonical spelling", lastImageNonCanonical(b))
 		c.add("string is empty", s == "")
 		c.add("string is \"null\"", s == "null")
-		c.add("string with a literal null in the raw text", strings.Contains(b.pairs[b.last[fImage]].text, "null"))
-		c.add("string, other fields all have a value", b.final[fName].hasValue() && b.final[fCategory].hasValue() && b.final[fWant].hasValue())
-		c.add("string, other fields all absent", b.final[fName].kind == kAbsent && b.final[fCategory].kind == kAbsent && b.final[fWant].kind == kAbsent)
+		last := b.pairs[b.last[fImage]]
+		c.add("string with a literal null in the raw text", strings.Contains(last.text, "null"))
+		c.add("string with an escaped slash", last.forms.slash)
+		c.add("string with a BMP \\uXXXX escape", last.forms.bmp)
+		c.add("string with an escaped surrogate pair", last.forms.surrogate)
+		c.add("string, other fields all have a value", b.othersAll(val.hasValue))
+		c.add("string, other fields all absent", b.othersAll(isAbsent))
 		countShared(c, b)
 		checkAccepted(t, b)
 	})
@@ -576,14 +623,14 @@ func TestPropertyPatchImageURLString(t *testing.T) {
 func TestPropertyPatchImageURLInvalid(t *testing.T) {
 	c := tally{}
 	rapid.Check(t, func(t *rapid.T) {
-		b := drawBody(t, kNum)
+		b := drawBody(t, kInvalid)
 		k := b.final[fImage].kind
 		c.add("invalid: number", k == kNum)
 		c.add("invalid: boolean", k == kTrue || k == kFalse)
 		c.add("invalid: object", k == kObj)
 		c.add("invalid: array", k == kArr)
 		c.add("invalid after a string or null", b.hasEarlier(fImage, isStr) || b.hasEarlier(fImage, isNull))
-		c.add("invalid, another field has a value", b.final[fName].hasValue() || b.final[fCategory].hasValue() || b.final[fWant].hasValue())
+		c.add("invalid, another field has a value", b.othersAny(val.hasValue))
 		code, resp, calls, _, _ := sendPatch(b.text)
 		if code != http.StatusBadRequest || resp != `{"message":"Invalid imageUrl"}` {
 			t.Fatalf("status %d, response %s\nbody: %q", code, resp, b.text)
@@ -593,15 +640,6 @@ func TestPropertyPatchImageURLInvalid(t *testing.T) {
 		}
 	})
 	c.require(t)
-}
-
-func containsStr(list []string, s string) bool {
-	for _, x := range list {
-		if x == s {
-			return true
-		}
-	}
-	return false
 }
 
 func needsEscape(s string) bool {
@@ -614,31 +652,16 @@ func needsEscape(s string) bool {
 }
 
 // B-1: parseImageURLPatch on its own.
-func TestPropertyParseImageURLPatchEmpty(t *testing.T) {
-	c := tally{}
-	rapid.Check(t, func(t *rapid.T) {
-		isNil := rapid.Bool().Draw(t, "nil")
-		var raw json.RawMessage
-		if !isNil {
-			raw = json.RawMessage{}
+func TestParseImageURLPatchEmptyAndNull(t *testing.T) {
+	for name, raw := range map[string]json.RawMessage{"nil": nil, "empty": {}} {
+		if u, err := parseImageURLPatch(raw); u != nil || err != nil {
+			t.Errorf("%s: got %+v, %v; want nil, nil", name, u, err)
 		}
-		c.add("raw is nil", isNil && raw == nil)
-		c.add("raw is empty but not nil", !isNil && raw != nil && len(raw) == 0)
-		u, err := parseImageURLPatch(raw)
-		if u != nil || err != nil {
-			t.Fatalf("got %+v, %v; want nil, nil", u, err)
-		}
-	})
-	c.require(t)
-}
-
-func TestPropertyParseImageURLPatchNull(t *testing.T) {
-	rapid.Check(t, func(t *rapid.T) {
-		u, err := parseImageURLPatch(json.RawMessage("null"))
-		if err != nil || u == nil || u.Value != nil {
-			t.Fatalf("got %+v, %v; want &{Value: nil}, nil", u, err)
-		}
-	})
+	}
+	u, err := parseImageURLPatch(json.RawMessage("null"))
+	if err != nil || u == nil || u.Value != nil {
+		t.Errorf("null: got %+v, %v; want &{Value: nil}, nil", u, err)
+	}
 }
 
 func TestPropertyParseImageURLPatchString(t *testing.T) {
@@ -648,8 +671,11 @@ func TestPropertyParseImageURLPatchString(t *testing.T) {
 		c.add("string is empty", s == "")
 		c.add("string is \"null\"", s == "null")
 		c.add("string needs escaping", needsEscape(s))
-		raw := jsonString(t, s)
+		raw, forms := jsonString(t, s)
 		c.add("raw string with a literal null", strings.Contains(raw, "null"))
+		c.add("raw string with an escaped slash", forms.slash)
+		c.add("raw string with a BMP \\uXXXX escape", forms.bmp)
+		c.add("raw string with an escaped surrogate pair", forms.surrogate)
 		u, err := parseImageURLPatch(json.RawMessage(raw))
 		if err != nil || u == nil || u.Value == nil || *u.Value != s {
 			t.Fatalf("got %+v, %v; want %q", u, err, s)
