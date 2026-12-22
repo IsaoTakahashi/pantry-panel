@@ -6,7 +6,8 @@ Current	pass	TypeOK,NoWrongLogout,EventuallySettles
 Incident260	fail	EventuallySettles
 # Incident309: #309 before #312. Go API answers 401 when it cannot resolve the key (NoWrongLogout).
 Incident309	fail	NoWrongLogout
-# Known gap A, #393: auth-js removes the session when a refresh gets 429 (NoWrongLogout).
+# Known gap A, #393: a 429 from Supabase Auth logs the user out: auth-js removes the session on a
+# refresh, and a JWKS fetch makes getClaims() unauthenticated (NoWrongLogout).
 CurrentRateLimit	fail	NoWrongLogout
 # Known gap B, #394: middleware never refreshes a keyRevoked token (NoWrongLogout).
 CurrentKeyRevoked	fail	NoWrongLogout
