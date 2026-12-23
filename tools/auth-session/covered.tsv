@@ -8,7 +8,7 @@ frontend/src/app/login/page.tsx	ed29e547776c67d2d7266e92806f62339c821e06
 frontend/src/app/page.tsx	22af74c4434ca36ab9cfcb5794390040a4440fab
 frontend/src/app/stock-items/getInitialStockItems.ts	9abe3a683dcdd67fea064ba2f7bdc5580c66f2b4
 frontend/src/app/stock-items/StockItemsClient.tsx	fe49d85f8a43607d3ca8d77800af0ae0d3d332e5
-frontend/src/app/stock-items/useStockItems.ts	0b01c7650c103c8533d4ef2ec0a27def2b74ab86
+frontend/src/app/stock-items/useStockItems.ts	321dc2aacb4baea88eb1848c9c88fec49fa4847c
 frontend/src/components/AuthGuard.tsx	cde5dd625c79f06a38cd72c1eaa8e8223e912654
 frontend/src/contexts/AuthContext.tsx	d1b096ecc13e21d1f0e027fd2f33e9bd49096c6d
 frontend/src/lib/authCookie.ts	453c87a54b82f8b5ae5f3d0ff6137b27fb1d2ba8
