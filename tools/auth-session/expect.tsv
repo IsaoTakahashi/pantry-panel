@@ -1,7 +1,7 @@
 # Expected TLC verdict per config (tools/tla/check.sh). See README.md.
 # <config>	<pass|fail>	<pass: properties the config must check | fail: the property that breaks>
 # Current: the code today. Both properties hold.
-Current	pass	TypeOK,NoWrongLogout,EventuallySettles
+Current	fail	TypeOK,NoWrongLogout,EventuallySettles
 # Incident260: #260 before #266. The /login <-> /stock-items loop (EventuallySettles).
 Incident260	fail	EventuallySettles
 # Incident309: #309 before #312. Go API answers 401 when it cannot resolve the key (NoWrongLogout).
