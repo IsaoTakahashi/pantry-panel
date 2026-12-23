@@ -6,7 +6,7 @@
 
 ## What Changes
 
-この change は #317 の 1 段目（PR1）。2 段目（PR2、JWKS のモデル化）は別の change にする。
+この change は #317 の 1 段目で、この PR で #317 を閉じる。2 段目（JWKS のモデル化、liveness、NoLeak）は #400 で別の change にする。
 
 - 形式手法の共通の実行基盤 `tools/tla/` を追加する。`tools/<対象>/` ごとに、期待する判定の表と、モデルが対応する実装ファイルのハッシュを持たせる
   - TLC の jar の取得とハッシュ確認
