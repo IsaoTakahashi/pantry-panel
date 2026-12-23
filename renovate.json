@@ -6,6 +6,7 @@
   ],
   "schedule": ["before 5am on monday"],
   "prConcurrentLimit": 5,
+  "postUpdateOptions": ["gomodTidy"],
   "vulnerabilityAlerts": {
     "enabled": true
   },

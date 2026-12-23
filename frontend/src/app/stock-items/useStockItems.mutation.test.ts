@@ -291,6 +291,141 @@ describe("買いたい切り替えの失敗は、対象の商品だけをもと�
   });
 });
 
+// Issue #338: 失敗時の書き戻しは押す前の値で上書きするので、押した後に届いた
+// サーバーの値（他の端末の切り替えや、サーバーでは成功していた PATCH）を消して
+// しまう。書き戻したあとに一覧を 1 回取り直し、サーバーの値で落ち着かせる。
+describe("買いたい切り替えの失敗のあと、一覧を取り直してサーバーの値で落ち着く", () => {
+  const satoWanted = {
+    ...sato,
+    wantToBuy: true,
+    sortedAt: "2026-12-20T04:00:00Z",
+    updatedAt: "2026-12-20T05:00:00Z",
+  };
+  const serverListWanted = [satoWanted, shoyu, miso];
+
+  it("PATCH の保留中に別の端末が同じ商品を true にしていたら、失敗のあとの取り直しで true に落ち着く", async () => {
+    const { result } = await renderLoaded();
+    const pendingToggle = deferred<StockItem>();
+    vi.mocked(updateStockItem).mockReturnValue(pendingToggle.promise);
+
+    let togglePromise: Promise<void> | undefined;
+    act(() => {
+      togglePromise = result.current.handleToggleWantToBuy(sato);
+    });
+
+    // 別の端末で砂糖が買いたいになり、Realtime の再取得がそれを反映する
+    vi.mocked(fetchStockItems).mockResolvedValue(serverListWanted);
+    await act(async () => {
+      triggerRealtime();
+    });
+    await waitFor(() => expect(result.current.items).toEqual(serverListWanted));
+    expect(fetchStockItems).toHaveBeenCalledTimes(2);
+
+    // 失敗のあとの取り直しは、応答を止めておいて書き戻しを先に見る
+    const refetch = deferred<StockItem[]>();
+    vi.mocked(fetchStockItems).mockReturnValueOnce(refetch.promise);
+    await act(async () => {
+      pendingToggle.reject(new Error("更新に失敗しました"));
+      await togglePromise;
+    });
+
+    // 対象の商品はいったん押す前の値に戻り、一覧の取り直しが 1 回始まる
+    expect(result.current.items.find((i) => i.id === "3")?.wantToBuy).toBe(
+      false,
+    );
+    expect(result.current.mutationError).toBe(
+      "買いたいの切り替えに失敗しました",
+    );
+    expect(fetchStockItems).toHaveBeenCalledTimes(3);
+
+    await act(async () => {
+      refetch.resolve(serverListWanted);
+    });
+
+    expect(result.current.items).toEqual(serverListWanted);
+    // 取り直しの成功では帯は消えない
+    expect(result.current.mutationError).toBe(
+      "買いたいの切り替えに失敗しました",
+    );
+    expect(result.current.error).toBeNull();
+    expect(fetchStockItems).toHaveBeenCalledTimes(3);
+  });
+
+  it("他の端末の変更がなくても、PATCH がサーバーでは成功していたら、失敗のあとの取り直しで true に落ち着く", async () => {
+    const { result } = await renderLoaded();
+    // タイムアウトなどでクライアントには失敗が返るが、サーバーでは切り替わっている
+    vi.mocked(updateStockItem).mockRejectedValue(
+      new Error("タイムアウトしました"),
+    );
+    vi.mocked(fetchStockItems).mockResolvedValue(serverListWanted);
+
+    await act(async () => {
+      await result.current.handleToggleWantToBuy(sato);
+    });
+
+    await waitFor(() => expect(result.current.items).toEqual(serverListWanted));
+    expect(fetchStockItems).toHaveBeenCalledTimes(2);
+    expect(result.current.mutationError).toBe(
+      "買いたいの切り替えに失敗しました",
+    );
+    expect(result.current.error).toBeNull();
+  });
+
+  it("取り直しも失敗したら、書き戻した一覧と切り替えの失敗の帯が残り、error は null のまま", async () => {
+    const { result } = await renderLoaded();
+    vi.mocked(updateStockItem).mockRejectedValue(
+      new Error("更新に失敗しました"),
+    );
+    vi.mocked(fetchStockItems).mockRejectedValue(
+      new Error("商品を取得できませんでした"),
+    );
+
+    await act(async () => {
+      await result.current.handleToggleWantToBuy(sato);
+    });
+    await waitFor(() => expect(fetchStockItems).toHaveBeenCalledTimes(2));
+    // 取り直しの失敗が処理されるのを待つ
+    await act(async () => {});
+
+    expect(result.current.items).toEqual(serverList);
+    expect(result.current.mutationError).toBe(
+      "買いたいの切り替えに失敗しました",
+    );
+    expect(result.current.error).toBeNull();
+    expect(result.current.loading).toBe(false);
+  });
+
+  it("取り直しより後に始めた Realtime の再取得が先に反映されたら、遅れて届いた取り直しの応答は捨てる", async () => {
+    const { result } = await renderLoaded();
+    vi.mocked(updateStockItem).mockRejectedValue(
+      new Error("更新に失敗しました"),
+    );
+    const refetch = deferred<StockItem[]>();
+    vi.mocked(fetchStockItems).mockReturnValueOnce(refetch.promise);
+
+    await act(async () => {
+      await result.current.handleToggleWantToBuy(sato);
+    });
+    expect(fetchStockItems).toHaveBeenCalledTimes(2);
+
+    // 取り直しの応答が届く前に、別の端末の変更で Realtime の再取得が走り、先に届く
+    const latest = [satoWanted, { ...shoyu, name: "濃口醤油" }, miso];
+    vi.mocked(fetchStockItems).mockResolvedValue(latest);
+    await act(async () => {
+      triggerRealtime();
+    });
+    await waitFor(() => expect(result.current.items).toEqual(latest));
+    expect(fetchStockItems).toHaveBeenCalledTimes(3);
+
+    // 取り直しの応答（Realtime の再取得より古い一覧）が遅れて届く
+    await act(async () => {
+      refetch.resolve(serverList);
+    });
+
+    expect(result.current.items).toEqual(latest);
+  });
+});
+
 describe("手元の書き換えと取得の順序", () => {
   it("書き換えより前に始めた Realtime の再取得の応答は捨て、続けて取り直した最新の一覧で、他の端末の変更も作成した商品も残る", async () => {
     const { result } = await renderLoaded();
@@ -696,7 +831,8 @@ describe("変更の失敗は mutationError に操作ごとの文言で入り、e
     await waitFor(() =>
       expect(result.current.items).toEqual([shoyuRenamed, miso, sato]),
     );
-    expect(fetchStockItems).toHaveBeenCalledTimes(2);
+    // 読み込み・切り替えの失敗のあとの取り直し（#338）・Realtime の再取得
+    expect(fetchStockItems).toHaveBeenCalledTimes(3);
 
     expect(result.current.mutationError).toBe(
       "買いたいの切り替えに失敗しました",

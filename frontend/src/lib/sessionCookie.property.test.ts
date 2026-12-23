@@ -1,6 +1,6 @@
 import { createChunks, MAX_CHUNK_SIZE, stringToBase64URL } from "@supabase/ssr";
 import type { Session } from "@supabase/supabase-js";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import {
   buildSessionCookies,
@@ -181,16 +181,16 @@ function encodedValueOf(session: Session): string {
 
 describe("sessionCookie のプロパティ", () => {
   describe("S-1: buildSessionCookies → readAccessTokenFromCookies の往復", () => {
-    it("生成器が 1 chunk・2 chunk 以上・3 chunk 以上・境界の両側のケースを実際に生成する", () => {
-      const samples = fc
-        .sample(anySessionArb, { numRuns: 300, seed: 1 })
-        .map(({ ref, session }) => {
-          const cookies = buildSessionCookies(supabaseUrlOf(ref), session);
-          return {
-            chunks: cookies.length,
-            valueLength: encodedValueOf(session).length,
-          };
-        });
+    it("生成器が 1 chunk・2 chunk 以上・3 chunk 以上・境界の両側のケースを実際に生成する", async () => {
+      const samples = (
+        await fc.sample(anySessionArb, { numRuns: 300, seed: 1 })
+      ).map(({ ref, session }) => {
+        const cookies = buildSessionCookies(supabaseUrlOf(ref), session);
+        return {
+          chunks: cookies.length,
+          valueLength: encodedValueOf(session).length,
+        };
+      });
 
       const count = (pred: (s: (typeof samples)[number]) => boolean) =>
         samples.filter(pred).length;
@@ -327,8 +327,11 @@ describe("sessionCookie のプロパティ", () => {
         return { ref: parts.ref, session, chunkSize, chunks };
       });
 
-    it("生成器が多バイト文字の途中での削り直しと、ASCII の %XX の途中での詰めの両方を実際に生成する", () => {
-      const samples = fc.sample(unicodeSplitArb, { numRuns: 200, seed: 1 });
+    it("生成器が多バイト文字の途中での削り直しと、ASCII の %XX の途中での詰めの両方を実際に生成する", async () => {
+      const samples = await fc.sample(unicodeSplitArb, {
+        numRuns: 200,
+        seed: 1,
+      });
       const cutsWith = (kind: Cut) =>
         samples.flatMap(({ chunks, chunkSize }) => {
           const cuts = cutsOf(chunks, chunkSize);
@@ -394,8 +397,11 @@ describe("sessionCookie のプロパティ", () => {
         };
       });
 
-    it("生成器が MAX_CHUNK_SIZE ちょうど（分割なし）と、その 2 倍以上の倍数（分割あり）の長さを実際に生成する", () => {
-      const samples = fc.sample(rawJsonBoundaryArb, { numRuns: 200, seed: 1 });
+    it("生成器が MAX_CHUNK_SIZE ちょうど（分割なし）と、その 2 倍以上の倍数（分割あり）の長さを実際に生成する", async () => {
+      const samples = await fc.sample(rawJsonBoundaryArb, {
+        numRuns: 200,
+        seed: 1,
+      });
       const exactLengths = samples
         .map((s) => s.encodedLength)
         .filter((len) => len % MAX_CHUNK_SIZE === 0);

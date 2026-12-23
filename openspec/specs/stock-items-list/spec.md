@@ -174,6 +174,17 @@ The system SHALL provide a fixed list of categories for selection.
 - **THEN** 対象商品の wantToBuy だけが押す前の値に戻る
 - **AND** 他の商品の変更は一覧に残る
 
+#### Scenario: トグルの失敗のあと、一覧を取り直してサーバーの値で落ち着く
+- **WHEN** ユーザーがトグルボタンをクリックし、`PATCH /api/stock-items/:id` が失敗する
+- **THEN** 対象商品の wantToBuy は押す前の値に戻る
+- **AND** 続けて一覧が 1 回取り直され、その結果で一覧が置き換わる
+- **AND** PATCH の保留中に別の端末が同じ商品を切り替えていた場合や、PATCH がサーバーでは成功していた場合も、一覧はサーバーの値で落ち着く
+
+#### Scenario: トグルの失敗のあとの取り直しが失敗しても、書き戻した一覧が残る
+- **WHEN** トグルの PATCH が失敗し、続く一覧の取り直しも失敗する
+- **THEN** 対象商品の wantToBuy は押す前の値のまま残り、他の商品も変わらない
+- **AND** 取り直しの失敗は表示されず、トグルの失敗の帯（「買いたいの切り替えに失敗しました」）だけが出る
+
 ### Requirement: Root URL は /stock-items にリダイレクトする
 `/` にアクセスすると `/stock-items` に SHALL リダイレクトする。Create Next App のボイラープレート画面は表示しない MUST。
 
