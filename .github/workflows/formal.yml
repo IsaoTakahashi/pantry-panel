@@ -1,0 +1,75 @@
+name: Formal
+
+# TLA+ models under tools/ (tools/tla/check.sh). A verdict that differs from
+# expect.tsv fails the job; drift from covered.tsv is only a warning.
+# Keep paths in step with every tools/<model>/covered.tsv: tools/tla/test.sh
+# fails when a covered file is missing here.
+on:
+  pull_request:
+    paths:
+      - 'tools/tla/**'
+      - 'tools/auth-session/**'
+      - '.github/workflows/formal.yml'
+      - '.mise.toml'
+      - 'backend/main.go'
+      - 'backend/middleware/auth.go'
+      - 'backend/middleware/keyfunc.go'
+      - 'frontend/next.config.ts'
+      - 'frontend/src/app/auth/clear-session/route.ts'
+      - 'frontend/src/app/invite/page.tsx'
+      - 'frontend/src/app/login/page.tsx'
+      - 'frontend/src/app/page.tsx'
+      - 'frontend/src/app/stock-items/getInitialStockItems.ts'
+      - 'frontend/src/app/stock-items/StockItemsClient.tsx'
+      - 'frontend/src/app/stock-items/useStockItems.ts'
+      - 'frontend/src/components/AuthGuard.tsx'
+      - 'frontend/src/contexts/AuthContext.tsx'
+      - 'frontend/src/lib/authCookie.ts'
+      - 'frontend/src/lib/authRedirects.ts'
+      - 'frontend/src/lib/jwtClaims.ts'
+      - 'frontend/src/lib/sessionCookie.ts'
+      - 'frontend/src/lib/supabaseClient.ts'
+      - 'frontend/src/middleware.ts'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tlc:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      # Only java from .mise.toml; the other tools there are not needed here.
+      - uses: jdx/mise-action@v5
+        with:
+          install_args: java
+
+      # check.sh holds the TLC version and the jar's hash.
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/pantry-panel-tla
+          key: tla2tools-${{ hashFiles('tools/tla/check.sh') }}
+
+      - name: Self-test the checker
+        run: tools/tla/test.sh
+
+      - name: Check auth-session
+        # shell: bash adds pipefail, so the pipe into tee keeps check.sh's exit code.
+        shell: bash
+        run: |
+          status=0
+          tools/tla/check.sh tools/auth-session | tee "$RUNNER_TEMP/check.log" || status=${PIPESTATUS[0]}
+          if [ "$status" = 2 ]; then
+            sed -n '/^DRIFT/,$p' "$RUNNER_TEMP/check.log" | grep -E '^ {8}[^ ]' | grep -v 'Re-check' |
+              while read -r file; do
+                echo "::warning file=${file%% *}::tools/auth-session models this file and it changed; re-check the model, then run tools/tla/check.sh --rehash tools/auth-session"
+              done
+            exit 0
+          fi
+          exit "$status"

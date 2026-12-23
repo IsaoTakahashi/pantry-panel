@@ -1,0 +1,5 @@
+# Fixture: every verdict matches, no drift (exit 0).
+# <config>	<pass|fail>	<properties>
+Pass	pass	Bounded
+SafetyFail	fail	Small
+LivenessFail	fail	ReachesNever

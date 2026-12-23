@@ -1,0 +1,12 @@
+# Fixture for tools/tla/test.sh: the paths filter leaves out
+# tools/tla/testdata/verdicts/impl.txt, which verdicts/covered.tsv lists, and
+# no step runs check.sh on the verdicts model.
+on:
+  pull_request:
+    paths:
+      - 'tools/auth-session/**'
+      - '.github/workflows/formal.yml'
+jobs:
+  tlc:
+    steps:
+      - run: tools/tla/check.sh tools/auth-session
