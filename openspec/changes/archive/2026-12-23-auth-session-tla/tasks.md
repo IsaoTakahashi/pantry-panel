@@ -20,11 +20,11 @@
 ## 3. CI
 
 - [x] 3.1 `.github/workflows/formal.yml` を書く（paths、permissions、concurrency、mise、jar のキャッシュ、終了コード 2 は警告）
-- [ ] 3.2 `actionlint` があれば通す。PR で `formal.yml` が走って成功することを確認する
-- [ ] 3.3 判定が期待と違うと CI が失敗することを、一時的なコミットで確認して戻す
+- [x] 3.2 `actionlint` があれば通す。PR で `formal.yml` が走って成功することを確認する
+- [x] 3.3 判定が期待と違うと CI が失敗することを、一時的なコミットで確認して戻す
 
 ## 4. 仕上げ
 
-- [ ] 4.1 反例（#260、#309、既知の穴 A・B）の要約を PR 本文に貼る
-- [ ] 4.2 現行の設定で反例が出た場合は Issue を作り、ここにリンクする
-- [ ] 4.3 `openspec validate auth-session-tla` を通し、ブランチ上で archive する
+- [x] 4.1 反例（#260、#309、既知の穴 A・B）の要約を PR 本文に貼る
+- [x] 4.2 現行の設定で反例が出た場合は Issue を作り、ここにリンクする
+- [x] 4.3 `openspec validate auth-session-tla` を通し、ブランチ上で archive する
