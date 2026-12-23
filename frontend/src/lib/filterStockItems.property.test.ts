@@ -5,7 +5,7 @@ import { type FilterCondition, filterStockItems } from "./filterStockItems";
 
 // filter-stock-items-pbt: filterStockItems のプロパティベーステスト。
 // 例ベースのテストは filterStockItems.test.ts に残す。
-// テスト設計は openspec/changes/filter-stock-items-pbt/proposal.md の S-1〜S-3。
+// テスト設計は openspec/changes/archive/2026-12-23-filter-stock-items-pbt/proposal.md の S-1〜S-3。
 //
 // fc.assert は同期の property でも await する（fast-check v5 は失敗時に例外を
 // 投げず reject された Promise を返すので、await しないと it が passed のまま
