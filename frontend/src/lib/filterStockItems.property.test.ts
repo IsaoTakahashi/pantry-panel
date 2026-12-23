@@ -66,13 +66,6 @@ function makeItem(
 
 // 期待値の述語。実装（filter を 3 回つなぐ形、truthy 判定、includes）は写さず、
 // 名前は slice の比較、カテゴリは null と空文字を明示して書く。
-function nameContains(name: string, text: string): boolean {
-  for (let i = 0; i + text.length <= name.length; i++) {
-    if (name.slice(i, i + text.length) === text) return true;
-  }
-  return false;
-}
-
 function occurrencesOf(name: string, text: string): number[] {
   const found: number[] = [];
   for (let i = 0; i + text.length <= name.length; i++) {
@@ -81,12 +74,16 @@ function occurrencesOf(name: string, text: string): number[] {
   return found;
 }
 
+function hasOccurrence(name: string, text: string): boolean {
+  return occurrencesOf(name, text).length > 0;
+}
+
 const wantPart = (item: StockItem, c: FilterCondition) =>
   !c.wantToBuyOnly || item.wantToBuy;
 const categoryPart = (item: StockItem, c: FilterCondition) =>
   c.category === null || c.category === "" || item.category === c.category;
 const namePart = (item: StockItem, c: FilterCondition) =>
-  nameContains(item.name, c.searchText);
+  hasOccurrence(item.name, c.searchText);
 const matches = (item: StockItem, c: FilterCondition) =>
   wantPart(item, c) && categoryPart(item, c) && namePart(item, c);
 
@@ -120,7 +117,8 @@ interface Scenario {
 const rawItemArb = fc.record({
   name: nameArb(6),
   wantToBuy: fc.boolean(),
-  category: fc.constantFrom(...CATEGORIES),
+  // おかずの素 は部分一致の罠として出やすくする（重複で重みを付ける）
+  category: fc.constantFrom(...CATEGORIES, "おかずの素", "おかずの素"),
   mode: fc.constantFrom("free", "embedded", "disjoint"),
   before: nameArb(3),
   after: nameArb(3),
@@ -138,6 +136,8 @@ const categoryPickArb = fc.oneof(
     }),
   },
   { weight: 1, arbitrary: fc.constant({ kind: "absent" as const }) },
+  // おかず（おかずの素 の部分一致の罠）
+  { weight: 2, arbitrary: fc.constant({ kind: "trap" as const }) },
 );
 
 const searchPickArb = fc.oneof(
@@ -204,6 +204,7 @@ const scenarioArb: fc.Arbitrary<Scenario> = fc
     let category: string | null = null;
     if (categoryPick.kind === "empty") category = "";
     else if (categoryPick.kind === "absent") category = ABSENT_CATEGORY;
+    else if (categoryPick.kind === "trap") category = "おかず";
     else if (categoryPick.kind === "item") {
       category =
         items.length > 0
@@ -257,8 +258,8 @@ describe("filterStockItems のプロパティ", () => {
     it("生成器が S-1 の狙ったケースを実際に生成する", async () => {
       const samples = await fc.sample(scenarioArb, SAMPLE);
       // 500 件の実行を 30 回（seed を変えて）繰り返した各分類の最小件数:
-      // 全分類が 12 件以上（最小は カテゴリの部分一致の罠 の 12、次いで
-      // 結果が全件 の 37）。
+      // 全分類が 28 件以上（最小は カテゴリが null / 空文字で効かない の 28、
+      // カテゴリの部分一致の罠 は 50）。
       const counts = tally(samples, {
         結果が空: (s) =>
           s.items.length > 0 &&
@@ -432,17 +433,15 @@ describe("filterStockItems のプロパティ", () => {
       after: nameArb(3),
     });
 
+    type StrengthenInput =
+      typeof strengthenArb extends fc.Arbitrary<infer T> ? T : never;
     type Strengthen = {
       items: StockItem[];
       base: FilterCondition;
       strong: FilterCondition;
     };
 
-    const wantStrengthened = ({
-      scenario,
-    }: {
-      scenario: Scenario;
-    }): Strengthen => ({
+    const wantStrengthened = ({ scenario }: StrengthenInput): Strengthen => ({
       items: scenario.items,
       base: { ...scenario.condition, wantToBuyOnly: false },
       strong: { ...scenario.condition, wantToBuyOnly: true },
@@ -451,11 +450,7 @@ describe("filterStockItems のプロパティ", () => {
       scenario,
       baseCategory,
       strongCategory,
-    }: {
-      scenario: Scenario;
-      baseCategory: string | null;
-      strongCategory: string;
-    }): Strengthen => ({
+    }: StrengthenInput): Strengthen => ({
       items: scenario.items,
       base: { ...scenario.condition, category: baseCategory },
       strong: { ...scenario.condition, category: strongCategory },
@@ -464,11 +459,7 @@ describe("filterStockItems のプロパティ", () => {
       scenario,
       before,
       after,
-    }: {
-      scenario: Scenario;
-      before: string;
-      after: string;
-    }): Strengthen => ({
+    }: StrengthenInput): Strengthen => ({
       items: scenario.items,
       base: scenario.condition,
       strong: {
@@ -650,7 +641,7 @@ describe("filterStockItems のプロパティ", () => {
 
       it("生成器が反転した英字を s の先頭・途中・末尾に置いた組を実際に生成する", async () => {
         const samples = (await fc.sample(caseArb, SAMPLE)).filter(
-          (s) => !nameContains(s.names[0] ?? "", s.flippedText),
+          (s) => !hasOccurrence(s.names[0] ?? "", s.flippedText),
         );
         // 500 件の実行を 30 回（seed を変えて）繰り返した各分類の最小件数:
         // 全分類が 242 件以上（前提を通った組は 454 件以上）。
@@ -668,7 +659,7 @@ describe("filterStockItems のプロパティ", () => {
       it("英字を反転した文字列では一致せず、反転する前の文字列では一致する", async () => {
         await fc.assert(
           fc.property(caseArb, ({ core, flippedText, names }) => {
-            fc.pre(!nameContains(names[0] ?? "", flippedText));
+            fc.pre(!hasOccurrence(names[0] ?? "", flippedText));
             const items = plainItems(names);
             const target = items[0];
 
@@ -751,7 +742,7 @@ describe("filterStockItems のプロパティ", () => {
 
       it("生成器が英字の幅違いと ｶﾞ↔ガ の置き換えを実際に生成する", async () => {
         const samples = (await fc.sample(widthArb, SAMPLE)).filter(
-          (s) => !nameContains(s.names[0] ?? "", s.widthText),
+          (s) => !hasOccurrence(s.names[0] ?? "", s.widthText),
         );
         // 500 件の実行を 30 回（seed を変えて）繰り返した各分類の最小件数:
         // 全分類が 105 件以上（最小は ガ↔ｶﾞ の置き換え の 105）。
@@ -773,7 +764,7 @@ describe("filterStockItems のプロパティ", () => {
       it("幅だけが違う文字列では一致しない", async () => {
         await fc.assert(
           fc.property(widthArb, ({ core, widthText, names }) => {
-            fc.pre(!nameContains(names[0] ?? "", widthText));
+            fc.pre(!hasOccurrence(names[0] ?? "", widthText));
             const items = plainItems(names);
             const target = items[0];
 
@@ -820,18 +811,15 @@ describe("filterStockItems のプロパティ", () => {
             edgeArb,
             ({ core, front, back, before, after, plainBefore, plainAfter }) => {
               const text = `${front}${core}${back}`;
-              const [withSpace, withoutSpace] = plainItems([
+              const items = plainItems([
                 `${before}${text}${after}`,
                 `${plainBefore}${core}${plainAfter}`,
               ]);
 
-              const result = filterStockItems(
-                [withSpace, withoutSpace].filter((i) => i !== undefined),
-                fixed(text),
-              );
+              const result = filterStockItems(items, fixed(text));
 
-              expect(result).toContain(withSpace);
-              expect(result).not.toContain(withoutSpace);
+              expect(result).toContain(items[0]);
+              expect(result).not.toContain(items[1]);
             },
           ),
         );
