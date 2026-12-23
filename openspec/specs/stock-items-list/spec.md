@@ -71,6 +71,24 @@ The system SHALL display all stock items on the main page, ordered by sorted_at 
 - **AND** 元の商品データは 1 件以上ある
 - **THEN** 「該当する商品がありません」メッセージが表示される
 
+#### Scenario: 商品名検索は大文字小文字を区別する
+- **WHEN** 商品名が「Soy Sauce」の商品があり、ユーザーが検索ボックスに「soy」と入力する
+- **THEN** その商品は表示されない
+- **AND** 「Soy」と入力したときは表示される
+
+#### Scenario: 商品名検索は全角と半角を区別する
+- **WHEN** 商品名が全角英字の「ＡＢＣ」と半角カナの「ｶﾞﾑ」の商品があり、ユーザーがそれぞれ半角英字の「ABC」、全角カナの「ガム」と入力する
+- **THEN** それらの商品は表示されない
+
+#### Scenario: 商品名検索は前後の空白も検索する文字として扱う
+- **WHEN** 商品名が「醤油」の商品があり、ユーザーが検索ボックスに「 醤油」（先頭に空白）と入力する
+- **THEN** その商品は表示されない（検索文字列の空白は取り除かれない。末尾の空白でも同様）
+- **AND** 空白だけを入力したときは、商品名にその空白を含む商品だけが表示される
+
+#### Scenario: 検索文字列が空のときは商品名で絞り込まない
+- **WHEN** 検索ボックスが空である
+- **THEN** 商品名による絞り込みは行われず、他の条件（買いたいだけ・カテゴリ）だけが適用される
+
 ### Requirement: Create stock item via modal
 The system SHALL allow users to create a new stock item through a modal dialog.
 
