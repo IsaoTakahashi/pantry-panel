@@ -1016,16 +1016,21 @@ describe("StockItemsClient: 買いたいの切り替えの保留中は、その�
     });
 
     expect(misoToggle()).toHaveAttribute("aria-pressed", "false");
-    expect(misoToggle()).toBeDisabled();
+    expect(misoToggle()).toHaveAttribute("aria-disabled", "true");
     expect(misoButton("削除")).toBeDisabled();
-    expect(shoyuButton("want to buy")).toBeEnabled();
+    expect(shoyuButton("want to buy")).not.toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
     expect(shoyuButton("削除")).toBeEnabled();
 
     await act(async () => {
       pending.resolve({ ...mockItems[1], wantToBuy: false });
     });
 
-    await waitFor(() => expect(misoToggle()).toBeEnabled());
+    await waitFor(() =>
+      expect(misoToggle()).not.toHaveAttribute("aria-disabled", "true"),
+    );
     expect(misoToggle()).toHaveAttribute("aria-pressed", "false");
     expect(misoButton("削除")).toBeEnabled();
   });
@@ -1039,7 +1044,9 @@ describe("StockItemsClient: 買いたいの切り替えの保留中は、その�
       pending.reject(new Error("HTTP 500"));
     });
 
-    await waitFor(() => expect(misoToggle()).toBeEnabled());
+    await waitFor(() =>
+      expect(misoToggle()).not.toHaveAttribute("aria-disabled", "true"),
+    );
     expect(misoToggle()).toHaveAttribute("aria-pressed", "true");
     expect(misoButton("削除")).toBeDisabled();
     expect(await screen.findByRole("alert")).toHaveTextContent(
@@ -1051,13 +1058,33 @@ describe("StockItemsClient: 買いたいの切り替えの保留中は、その�
     const { pending, misoToggle } = await renderAndToggleMiso({ simple: true });
 
     expect(misoToggle()).toHaveAttribute("aria-pressed", "false");
-    expect(misoToggle()).toBeDisabled();
-    expect(shoyuButton("want to buy")).toBeEnabled();
+    expect(misoToggle()).toHaveAttribute("aria-disabled", "true");
+    expect(shoyuButton("want to buy")).not.toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
 
     await act(async () => {
       pending.resolve({ ...mockItems[1], wantToBuy: false });
     });
-    await waitFor(() => expect(misoToggle()).toBeEnabled());
+    await waitFor(() =>
+      expect(misoToggle()).not.toHaveAttribute("aria-disabled", "true"),
+    );
+  });
+
+  it("保留中のトグルはフォーカスを保ち、押しても PATCH は増えない", async () => {
+    const { user, misoToggle, updateStockItem } = await renderAndToggleMiso({
+      simple: false,
+    });
+
+    misoToggle().focus();
+    expect(misoToggle()).toHaveFocus();
+    await user.keyboard("{Enter}");
+    await user.click(misoToggle());
+
+    expect(misoToggle()).toHaveFocus();
+    expect(updateStockItem).toHaveBeenCalledTimes(1);
+    expect(misoToggle()).toHaveAttribute("aria-pressed", "false");
   });
 
   it("「買いたい」を外した直後の削除は、保留中は確認ダイアログが開かず、完了後は削除できる", async () => {

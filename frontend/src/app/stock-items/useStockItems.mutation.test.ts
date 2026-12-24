@@ -1076,7 +1076,6 @@ describe("買いたいの切り替えの保留中は、その商品を pendingTo
 
       await expect(togglePromise).resolves.toBeUndefined();
       expect(errorSpy).not.toHaveBeenCalled();
-      errorSpy.mockRestore();
     },
   );
 });

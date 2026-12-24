@@ -52,12 +52,12 @@ e2e の `filter.spec.ts` F-3 がときどき失敗していたのはこのため
 
 - `useStockItems` の戻り値に `pendingToggleIds: ReadonlySet<string>` を足す。読み込み直後は空
 - カードの props に `isTogglingWantToBuy?: boolean`（既定 false）を足す。省略したときは今までどおり（トグルは有効、削除は `item.wantToBuy` で無効）
-- ボタンの無効は HTML の `disabled` で表す（テストは `toBeDisabled()` で見る）。`aria-pressed` は `item.wantToBuy` のまま
+- 削除ボタンの無効は HTML の `disabled` で表す（テストは `toBeDisabled()` で見る）。トグルは `aria-disabled="true"` で表し、フォーカスを保つ（`disabled` にしない）。`aria-pressed` は `item.wantToBuy` のまま
 - 保留の終わりは、PATCH の応答を画面に反映し終えた（成功）か、押す前の値に書き戻した（失敗）時点。失敗のあとの #338 の取り直しは待たない（取り直しの完了まで保留を延ばさない）。古い一覧の表示中の成功は `applyMutation` が全件の取り直しを待つので、その取り直しが終わるまで保留が続く
 
 #### E2E を足すか
 
-足さない（推奨）。`specs/testing-strategy.md` の Q1（ブラウザを起動しないと検証できないか）に No。確かめたいのは「保留中にどのボタンが `disabled` か」と「保留中に削除を押しても DELETE が飛ばないこと」で、`StockItemsClient` を `deferred()` の PATCH で描けば、E2E では作りにくい「PATCH が終わらない状態」を任意の長さで固定して RTL で確かめられる（S-9、S-10）。無効にしたトグルは編集の入口（商品名のボタン）の中にないので、クリックがカードの編集に抜ける経路もない。F-3 の安定化は、上の一時的な E2E で修正前に落ち・修正後に通ることを示し、PR の CI の e2e（`mock`）が通ることで確かめる。修正前の確認は、修正を足す前のコード（`main` と同じ `useStockItems.ts` とカード）で行う。修正の一部だけを外した状態で落ちても、修正前の競合を再現した証拠にはならない（`specs/testing-decision-log.md` 2026-09-10）。CI の 1 回の成功は、もともと「ときどき落ちる」テストの安定化の証拠としては弱いので、主な証拠はローカルの一時的な E2E とする。
+足さない（推奨）。`specs/testing-strategy.md` の Q1（ブラウザを起動しないと検証できないか）に No。確かめたいのは「保留中にどのボタンが無効（トグルは `aria-disabled`、削除は `disabled`）か」と「保留中に削除を押しても DELETE が飛ばないこと」で、`StockItemsClient` を `deferred()` の PATCH で描けば、E2E では作りにくい「PATCH が終わらない状態」を任意の長さで固定して RTL で確かめられる（S-9、S-10）。無効にしたトグルは編集の入口（商品名のボタン）の中にないので、クリックがカードの編集に抜ける経路もない。F-3 の安定化は、上の一時的な E2E で修正前に落ち・修正後に通ることを示し、PR の CI の e2e（`mock`）が通ることで確かめる。修正前の確認は、修正を足す前のコード（`main` と同じ `useStockItems.ts` とカード）で行う。修正の一部だけを外した状態で落ちても、修正前の競合を再現した証拠にはならない（`specs/testing-decision-log.md` 2026-09-10）。CI の 1 回の成功は、もともと「ときどき落ちる」テストの安定化の証拠としては弱いので、主な証拠はローカルの一時的な E2E とする。
 
 足す案（参考）: 一時的な E2E を `filter.spec.ts` などに残し、PATCH を `page.route` で遅らせた状態で「買いたい」を外すと削除ボタンが無効になり、PATCH の完了後に削除できることを `mock` で毎回確かめる。実ブラウザと実バックエンドで 409 にならないことを回帰として持てるが、遅延の分だけ実行時間が延び、内容は S-10 と重なる。必要ならレビューで判断する。
 
@@ -163,12 +163,12 @@ e2e の `filter.spec.ts` F-3 がときどき失敗していたのはこのため
 **Given:** `ItemCard` を描画する
 **When:** `isTogglingWantToBuy` と `item.wantToBuy` を組み合わせて描画する（`it.each`: `wantToBuy` true / false × 保留中）。保留中のトグルを `userEvent` でクリックする
 **Then:**
-- 保留中: トグルと削除の両方が `disabled`。`aria-pressed` は `item.wantToBuy` のまま（true なら "true"、false なら "false"）。クリックしても `onToggleWantToBuy` と `onEdit` は呼ばれない
+- 保留中: トグルは `aria-disabled="true"` でフォーカスを保ち、削除は `disabled`。`aria-pressed` は `item.wantToBuy` のまま（true なら "true"、false なら "false"）。クリックしても `onEdit` は呼ばれない
 - `isTogglingWantToBuy` を省略: トグルは有効、削除は `wantToBuy` が true のときだけ無効（既存のテストがそのまま通る）
 
 | スコープ | 検証観点 | 備考 |
 |---------|---------|------|
-| Frontend Unit | `toBeDisabled()`、`toHaveAttribute("aria-pressed", ...)`、コールバックの呼び出し回数 | `wantToBuy=false` ＋保留中で削除が無効になることが、`disabled={item.wantToBuy}` のままの実装を落とす discriminator |
+| Frontend Unit | `toBeDisabled()`（削除）、`aria-disabled`、フォーカス、`toHaveAttribute("aria-pressed", ...)`、`onEdit` の呼び出し回数 | `wantToBuy=false` ＋保留中で削除が無効になることが、`disabled={item.wantToBuy}` のままの実装を落とす discriminator |
 
 **E2E判定:** No
 **理由:** props と DOM の属性だけで決まる。
@@ -176,7 +176,7 @@ e2e の `filter.spec.ts` F-3 がときどき失敗していたのはこのため
 #### S-8: ItemCardSimple: 保留中はトグルが無効、`aria-pressed` は変わらない
 **Given:** `ItemCardSimple` を描画する
 **When:** S-7 と同じ組み合わせで描画し、保留中のトグルをクリックする
-**Then:** 保留中はトグルが `disabled`、`aria-pressed` は `item.wantToBuy` のまま、クリックしても `onToggleWantToBuy` と `onEdit` は呼ばれない。省略時はトグルが有効。削除ボタンは描画されないまま
+**Then:** 保留中はトグルが `aria-disabled="true"` でフォーカスを保ち、`aria-pressed` は `item.wantToBuy` のまま、クリックしても `onEdit` は呼ばれない。省略時はトグルが有効。削除ボタンは描画されないまま
 
 | スコープ | 検証観点 | 備考 |
 |---------|---------|------|
@@ -189,7 +189,7 @@ e2e の `filter.spec.ts` F-3 がときどき失敗していたのはこのため
 **Given:** `StockItemsClient` で醤油（wantToBuy=false）と味噌（wantToBuy=true）を表示している。`updateStockItem` は `deferred()` で保留する
 **When:** 味噌の「want to buy」を押す。そのあと (a) PATCH を `{ ...味噌, wantToBuy: false }` で resolve する / (b) PATCH を reject する（`it.each`）。シンプル表示でも、味噌の 🛒 を押して同じことを確かめる
 **Then:**
-- 保留中: 味噌のトグルは `aria-pressed="false"`（押した後の値）で、味噌のトグルと削除は `disabled`。醤油のトグルは有効、醤油の削除は有効（醤油自身の wantToBuy に従う）
+- 保留中: 味噌のトグルは `aria-pressed="false"`（押した後の値）で、味噌のトグルは `aria-disabled="true"`、削除は `disabled`。醤油のトグルは有効、醤油の削除は有効（醤油自身の wantToBuy に従う）
 - (a) 味噌のトグルは有効、`aria-pressed="false"`、削除は有効になる
 - (b) 味噌のトグルは有効、`aria-pressed="true"` に戻り、削除は無効のまま。帯「買いたいの切り替えに失敗しました」が出る
 

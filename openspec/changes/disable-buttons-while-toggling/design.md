@@ -1,7 +1,7 @@
 ## Context
 
 - `useStockItems.ts` の `handleToggleWantToBuy` は、`setItems` で対象商品の `wantToBuy` を先に反転し、`updateStockItem` を待つ。成功すれば API の値で置き換え（`applyMutation`）、失敗すれば対象商品だけ押す前の値に戻して一覧を取り直す（#338）
-- `ItemCard` の削除ボタンは `disabled={item.wantToBuy}`。トグルボタンには `disabled` がない。`ItemCardSimple` には削除ボタンがなく、トグルだけがある
+- `ItemCard` の削除ボタンは `disabled={item.wantToBuy}`。トグルボタンには `disabled` がない（保留中の扱いは Decision 4）。`ItemCardSimple` には削除ボタンがなく、トグルだけがある
 - backend の `DELETE` は、DB の `want_to_buy` が true なら 409 を返す（`handler/stock_item.go`）
 - 同じ商品のトグルを続けて押すと、PATCH が 2 つ同時に飛び、応答の順序によっては古い方の値が最後に画面に適用される
 
@@ -23,18 +23,18 @@
    - 代案: ref で持つ。再描画が起きないのでボタンの無効化に使えず、採らない
 2. **保留中にもう一度呼ばれたら何もしない**（`handleToggleWantToBuy` の先頭で、id が保留中なら return）。ボタンを無効にするのが主で、これはキーボードやテストからの二重呼び出しへの備え。保留中かどうかは、state ではなく同期的に読める ref（`pendingToggleIdsRef`）で判定する（同じ描画の中で 2 回呼ばれても弾くため）。ref への追加は判定の直後、`setItems` の前に行い、取り除くのは state と同じ `finally` で行う。取り除き忘れると、その商品は二度と切り替えられなくなる
 3. **フックは `pendingToggleIds` を返し、`StockItemsClient` がカードに `isTogglingWantToBuy={pendingToggleIds.has(item.id)}` を渡す**。カードの props に `isTogglingWantToBuy?: boolean`（既定 false）を足す
-4. **カードでは、トグルボタンを `disabled={isTogglingWantToBuy}`、削除ボタンを `disabled={item.wantToBuy || isTogglingWantToBuy}` にする**。`aria-pressed` は今までどおり `item.wantToBuy`（楽観的な値）。見た目は既存の `disabled:` のスタイルを使い、新しい表示は足さない
+4. **カードでは、トグルボタンを `aria-disabled={isTogglingWantToBuy}`（`disabled` にしない）、削除ボタンを `disabled={item.wantToBuy || isTogglingWantToBuy}` にする**。トグルは `disabled` にするとキーボード操作の最中にフォーカスが body に落ちるので、`aria-disabled` でフォーカスを残す。`onClick` は保留中も呼ばれるが、`handleToggleWantToBuy` が保留中の id を ref で弾くので PATCH は飛ばない（Decision 2）。`aria-pressed` は今までどおり `item.wantToBuy`（楽観的な値）。見た目は、保留中のトグルに `cursor-wait` を付け、hover の色変化を外す
 5. **テスト**
    - フック: PATCH を保留させた状態で、`pendingToggleIds` に id が入り、成功・失敗の後に外れること。保留中の 2 回目の呼び出しで PATCH が飛ばないこと。2 つの商品の保留が重なっても、片方の完了でもう片方が外れないこと
    - カード: `isTogglingWantToBuy` で両ボタンが無効になること、`aria-pressed` は変わらないこと
    - `StockItemsClient`: トグルを押して PATCH を保留させると、その商品のボタンだけが無効になり、完了後に戻ること
    - e2e: F-3 は変えずに安定するはず。確かめ方は tasks.md
 7. **保留中のグループの切り替え**: 保留中の id はそのまま残り、PATCH の完了で外れる。商品の id はグループをまたいで一意なので、切り替え先のグループの商品のボタンが誤って無効になることはない。特別な処理はしない
-8. **影響を受ける既存の e2e**: `realtime-sync.spec.ts`（preview）は「買いたい」を 2 回続けて押す。2 回目は 1 回目の PATCH の完了を待ってから押されるようになる（Playwright の click は有効になるまで待つ）。期待値は変わらない見込みだが、CI で確かめる
+8. **影響を受ける既存の e2e**: `realtime-sync.spec.ts`（preview）は「買いたい」を 2 回続けて押す。2 回目は 1 回目の PATCH の完了を待ってから押されるようになる（Playwright の click は有効になるまで待つ）。期待値は変わらない見込みだが、CI で確かめる。Playwright は `aria-disabled="true"` の要素も not enabled とみなして click を待つので、待ち方は `disabled` のときと変わらない
 6. **e2e の確かめ方**: F-3 の失敗はサーバーの応答の遅さに依存する。そこで、PATCH を `page.route` で数秒遅らせた F-3 相当の手順を一時的に作り、修正前は 409 で失敗し、修正後は通ることをローカルで確かめる。ローカルで e2e を動かせない場合は、PR の CI で F-3 を何度か回して確かめる。一時的な手順はコミットしない
 
 ## Risks / Trade-offs
 
 - [保留中はトグルを押し直せない] → PATCH は通常数百 ms で終わる。押し直しを取り消しとして扱う UI は、今は必要ない
-- [ボタンの `disabled` でフォーカスが外れる] → 保留は短く、終われば戻る。`aria-disabled` にする案もあるが、削除ボタンと揃えて `disabled` にする
+- [トグルを `disabled` にするとフォーカスが外れる] → トグルは `aria-disabled` にしてフォーカスを保つ。削除ボタンは、押せないままで困らない（保留が終われば戻る）ので `disabled` のままにする
 - [`useStockItems.ts` は #338 で最近変わった] → #338 はマージ済み。変更は `handleToggleWantToBuy` と戻り値に限る
