@@ -1,0 +1,17 @@
+# Expected TLC verdict per config (tools/tla/check.sh). See README.md.
+# <config>	<pass|fail>	<pass: properties the config must check | fail: the property that breaks>
+# Current: the code today. Known finding #415; flip to pass when #415 is fixed. applyLocal puts
+# the item's row as of the own write on screen and undoes a newer write to the same item that a
+# fetch already showed, with no refetch (SettledShowsLatest).
+Current	fail	SettledShowsLatest
+# CurrentNoOverwrite: the code today with applyLocal never undoing a newer write (the target of
+# #415's fix). Every other path holds.
+CurrentNoOverwrite	pass	TypeOK,SettledShowsLatest
+# Incident338: before #367, no fetch sequence. An older response overwrites a newer one.
+Incident338	fail	SettledShowsLatest
+# Incident389: before #389, a failed toggle reverts without refetching. The revert hides a write
+# that had committed.
+Incident389	fail	SettledShowsLatest
+# PerPathGuard: the option not taken, one sequence per fetch kind. An older response of another
+# kind overwrites a newer one.
+PerPathGuard	fail	SettledShowsLatest

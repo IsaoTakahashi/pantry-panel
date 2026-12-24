@@ -17,10 +17,14 @@ CONSTANTS
                     \*   "none"    drop nothing (before #367)
                     \*   "perPath" every fetch kind compares with its own
                     \*             last applied (the option not taken)
-    RefetchAfterToggleFailure   \* TRUE since #389: refetch after the revert
+    RefetchAfterToggleFailure,  \* TRUE since #389: refetch after the revert
+    OverwriteNewer  \* TRUE as the code is (#415): applyLocal puts the item's
+                    \* row as of the write on screen, undoing later writes to
+                    \* the item already shown. FALSE: it never undoes them
 
 ASSUME Guard \in {"shared", "none", "perPath"}
 ASSUME RefetchAfterToggleFailure \in BOOLEAN
+ASSUME OverwriteNewer \in BOOLEAN
 
 \* realtime: handleRealtimeChange (postgres_changes, SUBSCRIBED)
 \* local:    the refetch in applyLocal when a fetch was pending
@@ -39,7 +43,8 @@ VARIABLES
     fetches,      \* in-flight fetches: [seq, kind, read, snap]
     latest,       \* latestFetchRef
     lastApplied,  \* lastAppliedRef
-    appliedBy,    \* perPath only: per fetch kind, the seq it last applied
+    appliedBy,    \* perPath only (stays 0 otherwise): per fetch kind, the seq
+                  \* it last applied
     mutPending,   \* own mutations committed, response not yet back
     toggles,      \* own toggles not yet resolved: [id, st, base, w]
     remoteUsed, mutsUsed, togglesUsed
@@ -119,8 +124,9 @@ ApplyLocal(w) ==
        /\ latest' = IF pending THEN seq + 1 ELSE seq
        /\ fetches' = IF pending THEN fetches \cup {NewFetch(seq + 1, "local")}
                                 ELSE fetches
-       /\ appliedBy' = [appliedBy EXCEPT !["local"] = seq]
-       /\ \E X \in SUBSET {x \in shown : x.id > w.id},
+       /\ appliedBy' = IF Guard = "perPath" THEN [appliedBy EXCEPT !["local"] = seq]
+                                          ELSE appliedBy
+       /\ \E X \in IF OverwriteNewer THEN SUBSET {x \in shown : x.id > w.id} ELSE {{}},
              Y \in SUBSET {x \in db \ shown : x.id < w.id} :
               shown' = ((shown \ X) \cup Y) \cup {w}
 
@@ -217,7 +223,8 @@ Respond(f) ==
           THEN UNCHANGED <<shown, lastApplied, appliedBy>>
           ELSE /\ shown' = f.snap
                /\ lastApplied' = f.seq
-               /\ appliedBy' = [appliedBy EXCEPT ![f.kind] = f.seq]
+               /\ appliedBy' = IF Guard = "perPath" THEN [appliedBy EXCEPT ![f.kind] = f.seq]
+                                                  ELSE appliedBy
     /\ UNCHANGED <<db, nextId, optimistic, notes, latest, mutPending, toggles,
                    remoteUsed, mutsUsed, togglesUsed>>
 
@@ -238,4 +245,23 @@ Spec == Init /\ [][Next]_vars
 Settled == notes = 0 /\ fetches = {} /\ mutPending = {} /\ toggles = {}
 
 SettledShowsLatest == Settled => shown = db /\ optimistic = {}
+
+\* --- state-space reduction (VIEW) ----------------------------------------------
+\* Under "shared", a fetch older than lastApplied will be dropped whatever it
+\* reads, and fetch numbers are only ever compared with each other. So TLC
+\* treats as one state those that differ only in what doomed fetches read and
+\* in the numbers themselves, keeping the order of the live fetches and how
+\* many doomed ones are in flight, read and not yet read (so that reading a
+\* doomed fetch is still a step and its drop is still explored). pending (latest > lastApplied) holds
+\* exactly when a live fetch is in flight, so the view keeps it too.
+Live == {f \in fetches : f.seq > lastApplied}
+Rank(f) == Cardinality({g \in Live : g.seq <= f.seq})
+View ==
+    IF Guard = "shared"
+       THEN <<db, shown, optimistic, notes, mutPending, toggles,
+              remoteUsed, mutsUsed, togglesUsed,
+              {[f EXCEPT !.seq = Rank(f)] : f \in Live},
+              Cardinality({f \in fetches \ Live : f.read}),
+              Cardinality({f \in fetches \ Live : ~f.read})>>
+       ELSE vars
 ====
