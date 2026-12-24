@@ -1,168 +1,241 @@
---------------------------- MODULE StockItemsSync ---------------------------
-(***************************************************************************)
-(* How the /stock-items client keeps `items` in step with the DB.          *)
-(*                                                                         *)
-(* Every path that does `fetchStockItems(...)` then `setItems(data)` for   *)
-(* the same group is a fetch "kind":                                       *)
-(*   "realtime" handleRealtimeChange (useStockItems.ts), called by the     *)
-(*              postgres_changes and SUBSCRIBED callbacks in               *)
-(*              useStockItemsRealtime.ts                                   *)
-(*   "mutation" the refetch after `await` in handleCreate / handleSave /   *)
-(*              handleToggleWantToBuy / handleConfirmDelete /              *)
-(*              handleImageSelect                                          *)
-(*   "token"    the main fetch effect, re-run when accessToken changes     *)
-(*              (AuthContext setSession on TOKEN_REFRESHED). Its cleanup   *)
-(*              sets `cancelled`, so a run's response is dropped once a    *)
-(*              newer run has started.                                     *)
-(* backend GET /api/stock-items (repository List, one SELECT) -> Read      *)
-(*                                                                         *)
-(* The DB state of the active group is abstracted to a version number:    *)
-(* every committed write (by this tab or another family member) bumps it.  *)
-(* A fetch is three steps that the network can interleave freely: the     *)
-(* client issues it, the server reads the DB (one SELECT, so one atomic    *)
-(* step), and the response reaches setItems.                               *)
-(***************************************************************************)
-EXTENDS Integers, FiniteSets
+---- MODULE StockItemsSync ----
+\* How the /stock-items list (useStockItems.ts) keeps `items` in step with the
+\* DB (design.md D1-D4 of the openspec change stock-items-sync-tla). The list
+\* is the set of committed writes it reflects; a write is never looked at by
+\* value. README.md maps every action to code.
+
+EXTENDS Naturals, FiniteSets
 
 CONSTANTS
-    MaxWrites,         \* bound on committed writes in one behavior
-    MaxTokenRefreshes, \* bound on accessToken changes in one behavior
-    Guard              \* how responses are filtered before setItems:
-                       \*  "none"         as the code is at the sync commit
-                       \*  "realtimeOnly" handleRealtimeChange drops responses
-                       \*                 older than its own newest applied one
-                       \*  "perPath"      every kind does that with its own counter
-                       \*  "shared"       one sequence across all kinds: drop a
-                       \*                 response issued before any applied one
+    MaxRemote,      \* writes by other devices in one behavior
+    MaxMutations,   \* own create / save / delete / image changes
+    MaxToggles,     \* own want-to-buy toggles
+    Guard,          \* which fetch responses applyFetched drops:
+                    \*   "shared"  one sequence for every fetch and applyLocal;
+                    \*             drop a response older than the last applied
+                    \*             (the code today, since #367)
+                    \*   "none"    drop nothing (before #367)
+                    \*   "perPath" every fetch kind compares with its own
+                    \*             last applied (the option not taken)
+    RefetchAfterToggleFailure   \* TRUE since #389: refetch after the revert
 
-ASSUME Guard \in {"none", "realtimeOnly", "perPath", "shared"}
+ASSUME Guard \in {"shared", "none", "perPath"}
+ASSUME RefetchAfterToggleFailure \in BOOLEAN
 
-NoSnap == -1
-Kinds == {"realtime", "mutation", "token"}
+\* realtime: handleRealtimeChange (postgres_changes, SUBSCRIBED)
+\* local:    the refetch in applyLocal when a fetch was pending
+\* toggle:   the refetch after a failed toggle
+FetchKinds == {"realtime", "local", "toggle"}
+WriteKinds == {"remote", "mut", "toggle"}
+MaxIds     == MaxRemote + MaxMutations + MaxToggles
+Writes     == [id : 1..MaxIds, kind : WriteKinds]
 
 VARIABLES
-    db,          \* version of the group's rows in Postgres
-    shown,       \* version currently held in React state `items`
-    notes,       \* Realtime callbacks not yet run (postgres_changes / SUBSCRIBED)
-    mutPending,  \* own writes whose `await fetchStockItems` is not yet issued
-    fetches,     \* in-flight fetches: [seq, kind, snap]
-    nextSeq,     \* issue order of fetches (one global order)
-    appliedBy,   \* per kind: seq of the newest response of that kind applied
-    lastToken,   \* seq of the newest main-effect run (its `cancelled` is false)
-    writes,      \* committed writes so far
-    refreshes    \* accessToken changes so far
+    db,           \* committed writes (Postgres)
+    nextId,       \* commit order of the next write
+    shown,        \* writes the React state `items` reflects
+    optimistic,   \* toggles whose flipped value was put on screen before the PATCH
+    notes,        \* Realtime callbacks not yet run
+    fetches,      \* in-flight fetches: [seq, kind, read, snap]
+    latest,       \* latestFetchRef
+    lastApplied,  \* lastAppliedRef
+    appliedBy,    \* perPath only: per fetch kind, the seq it last applied
+    mutPending,   \* own mutations committed, response not yet back
+    toggles,      \* own toggles not yet resolved: [id, st, base, w]
+    remoteUsed, mutsUsed, togglesUsed
 
-vars == <<db, shown, notes, mutPending, fetches, nextSeq, appliedBy, lastToken,
-          writes, refreshes>>
+vars == <<db, nextId, shown, optimistic, notes, fetches, latest, lastApplied,
+          appliedBy, mutPending, toggles, remoteUsed, mutsUsed, togglesUsed>>
+
+NoWrite == [id |-> 0, kind |-> "toggle"]
 
 TypeOK ==
-    /\ db \in Nat /\ shown \in Nat /\ notes \in Nat /\ mutPending \in Nat
-    /\ \A f \in fetches : f.kind \in Kinds /\ f.snap \in Nat \cup {NoSnap}
-    /\ appliedBy \in [Kinds -> Nat]
-    /\ writes <= MaxWrites /\ refreshes <= MaxTokenRefreshes
+    /\ db \subseteq Writes
+    /\ shown \subseteq Writes
+    /\ optimistic \subseteq 1..MaxToggles
+    /\ notes \in Nat
+    /\ \A f \in fetches : f.kind \in FetchKinds /\ f.read \in BOOLEAN /\ f.snap \subseteq db
+    /\ latest \in Nat /\ lastApplied \in Nat /\ lastApplied <= latest
+    /\ appliedBy \in [FetchKinds -> Nat]
+    /\ mutPending \subseteq db
+    /\ \A t \in toggles : t.st \in {"sent", "committed"} /\ t.base \subseteq Writes
+    /\ remoteUsed <= MaxRemote /\ mutsUsed <= MaxMutations /\ togglesUsed <= MaxToggles
 
-(* Mount: `items` = SSR initialItems at version 0 and the first main-effect *)
-(* run is skipped (consumedInitialItemsRef). The channel's first           *)
-(* SUBSCRIBED status will call onChange once.                              *)
+\* Mount: `items` is the SSR initialItems, which is the DB at mount, and the
+\* first main-effect run is skipped (consumedInitialItemsRef). The channel's
+\* first SUBSCRIBED status calls onChange once. The access token is a ref
+\* (#362), so a token refresh fetches nothing and is not modeled.
 Init ==
-    /\ db = 0
-    /\ shown = 0
+    /\ db = {}
+    /\ nextId = 1
+    /\ shown = {}
+    /\ optimistic = {}
     /\ notes = 1
-    /\ mutPending = 0
     /\ fetches = {}
-    /\ nextSeq = 1
-    /\ appliedBy = [k \in Kinds |-> 0]
-    /\ lastToken = 0
-    /\ writes = 0
-    /\ refreshes = 0
+    /\ latest = 0
+    /\ lastApplied = 0
+    /\ appliedBy = [k \in FetchKinds |-> 0]
+    /\ mutPending = {}
+    /\ toggles = {}
+    /\ remoteUsed = 0 /\ mutsUsed = 0 /\ togglesUsed = 0
 
-Issue(kind) ==
-    /\ fetches' = fetches \cup {[seq |-> nextSeq, kind |-> kind, snap |-> NoSnap]}
-    /\ nextSeq' = nextSeq + 1
+NewFetch(seq, kind) == [seq |-> seq, kind |-> kind, read |-> FALSE, snap |-> {}]
 
-(* Another device writes; Supabase Realtime will notify this tab.          *)
+\* Commit write w; Supabase Realtime will notify this tab (of its own writes too).
+Commit(w) ==
+    /\ db' = db \cup {w}
+    /\ nextId' = nextId + 1
+    /\ notes' = notes + 1
+
+\* --- writes ------------------------------------------------------------------
+
 RemoteWrite ==
-    /\ writes < MaxWrites
-    /\ db' = db + 1
-    /\ writes' = writes + 1
-    /\ notes' = notes + 1
-    /\ UNCHANGED <<shown, mutPending, fetches, nextSeq, appliedBy, lastToken, refreshes>>
+    /\ remoteUsed < MaxRemote
+    /\ remoteUsed' = remoteUsed + 1
+    /\ Commit([id |-> nextId, kind |-> "remote"])
+    /\ UNCHANGED <<shown, optimistic, fetches, latest, lastApplied, appliedBy,
+                   mutPending, toggles, mutsUsed, togglesUsed>>
 
-(* This tab's create/update/delete commits. Realtime notifies this tab of  *)
-(* its own write too, and the handler will refetch after `await`.          *)
-SelfWrite ==
-    /\ writes < MaxWrites
-    /\ db' = db + 1
-    /\ writes' = writes + 1
-    /\ notes' = notes + 1
-    /\ mutPending' = mutPending + 1
-    /\ UNCHANGED <<shown, fetches, nextSeq, appliedBy, lastToken, refreshes>>
+\* createStockItem / updateStockItem / deleteStockItem commits. Nothing
+\* changes on screen before the response, so sending and committing are one step.
+MutationCommit ==
+    /\ mutsUsed < MaxMutations
+    /\ mutsUsed' = mutsUsed + 1
+    /\ Commit([id |-> nextId, kind |-> "mut"])
+    /\ mutPending' = mutPending \cup {[id |-> nextId, kind |-> "mut"]}
+    /\ UNCHANGED <<shown, optimistic, fetches, latest, lastApplied, appliedBy,
+                   toggles, remoteUsed, togglesUsed>>
 
-(* Realtime callback runs onChangeRef.current() = handleRealtimeChange.    *)
+\* applyLocal(groupId, update) for the committed write w, in one step (it is
+\* synchronous). The update is addStockItem / replaceStockItem /
+\* removeStockItem with the API response, which is the item's whole row as
+\* of w's commit. So it can undo a later write to the same item already on
+\* screen (X), and brings in earlier writes to that item (Y). Which writes
+\* share w's item is not modeled, so any subset may.
+ApplyLocal(w) ==
+    LET pending == latest > lastApplied
+        seq     == latest + 1
+    IN /\ lastApplied' = seq
+       /\ latest' = IF pending THEN seq + 1 ELSE seq
+       /\ fetches' = IF pending THEN fetches \cup {NewFetch(seq + 1, "local")}
+                                ELSE fetches
+       /\ appliedBy' = [appliedBy EXCEPT !["local"] = seq]
+       /\ \E X \in SUBSET {x \in shown : x.id > w.id},
+             Y \in SUBSET {x \in db \ shown : x.id < w.id} :
+              shown' = ((shown \ X) \cup Y) \cup {w}
+
+\* The response of an own mutation reaches applyMutation -> applyLocal.
+MutationResponse(w) ==
+    /\ w \in mutPending
+    /\ mutPending' = mutPending \ {w}
+    /\ ApplyLocal(w)
+    /\ UNCHANGED <<db, nextId, optimistic, notes, toggles, remoteUsed, mutsUsed,
+                   togglesUsed>>
+
+\* --- want-to-buy toggle ------------------------------------------------------
+
+\* handleToggleWantToBuy: setItems flips the item before the PATCH is sent.
+\* The flipped value is no write; `base` is the list at the click, whose
+\* want_to_buy for the item the revert writes back.
+ToggleStart ==
+    /\ togglesUsed < MaxToggles
+    /\ togglesUsed' = togglesUsed + 1
+    /\ toggles' = toggles \cup {[id |-> togglesUsed + 1, st |-> "sent",
+                                 base |-> shown, w |-> NoWrite]}
+    /\ optimistic' = optimistic \cup {togglesUsed + 1}
+    /\ UNCHANGED <<db, nextId, shown, notes, fetches, latest, lastApplied,
+                   appliedBy, mutPending, remoteUsed, mutsUsed>>
+
+ToggleCommit(t) ==
+    /\ t.st = "sent"
+    /\ Commit([id |-> nextId, kind |-> "toggle"])
+    /\ toggles' = (toggles \ {t}) \cup
+                  {[t EXCEPT !.st = "committed", !.w = [id |-> nextId, kind |-> "toggle"]]}
+    /\ UNCHANGED <<shown, optimistic, fetches, latest, lastApplied, appliedBy,
+                   mutPending, remoteUsed, mutsUsed, togglesUsed>>
+
+\* The PATCH succeeded and its response came back: applyMutation -> applyLocal.
+ToggleOk(t) ==
+    /\ t.st = "committed"
+    /\ toggles' = toggles \ {t}
+    /\ optimistic' = optimistic \ {t.id}
+    /\ ApplyLocal(t.w)
+    /\ UNCHANGED <<db, nextId, notes, mutPending, remoteUsed, mutsUsed, togglesUsed>>
+
+\* The catch block, in one step: write back item.wantToBuy as seen at the
+\* click, then (since #389) refetch on the shared sequence. The write-back
+\* undoes on screen the want_to_buy writes to the item that arrived after the
+\* click (X: own toggles, or another device's, possibly this toggle's own
+\* committed write) and restores ones the click saw (Y). Own create / save /
+\* image / delete do not change an existing item's want_to_buy.
+ToggleFail(t) ==
+    /\ toggles' = toggles \ {t}
+    /\ optimistic' = optimistic \ {t.id}
+    /\ \E X \in SUBSET {x \in shown \ t.base : x.kind # "mut"},
+          Y \in SUBSET {x \in t.base \ shown : x.kind # "mut"} :
+           shown' = (shown \ X) \cup Y
+    /\ IF RefetchAfterToggleFailure
+          THEN /\ latest' = latest + 1
+               /\ fetches' = fetches \cup {NewFetch(latest + 1, "toggle")}
+          ELSE UNCHANGED <<latest, fetches>>
+    /\ UNCHANGED <<db, nextId, notes, lastApplied, appliedBy, mutPending,
+                   remoteUsed, mutsUsed, togglesUsed>>
+
+\* PATCH rejected before commit (network, 4xx/5xx).
+ToggleFailUncommitted(t) == t.st = "sent" /\ ToggleFail(t)
+
+\* PATCH committed, but its response was lost.
+ToggleFailCommitted(t) == t.st = "committed" /\ ToggleFail(t)
+
+\* --- fetches -----------------------------------------------------------------
+
+\* A Realtime callback runs onChangeRef.current() = handleRealtimeChange.
 Deliver ==
     /\ notes > 0
     /\ notes' = notes - 1
-    /\ Issue("realtime")
-    /\ UNCHANGED <<db, shown, mutPending, appliedBy, lastToken, writes, refreshes>>
+    /\ latest' = latest + 1
+    /\ fetches' = fetches \cup {NewFetch(latest + 1, "realtime")}
+    /\ UNCHANGED <<db, nextId, shown, optimistic, lastApplied, appliedBy,
+                   mutPending, toggles, remoteUsed, mutsUsed, togglesUsed>>
 
-IssueMutationRefetch ==
-    /\ mutPending > 0
-    /\ mutPending' = mutPending - 1
-    /\ Issue("mutation")
-    /\ UNCHANGED <<db, shown, notes, appliedBy, lastToken, writes, refreshes>>
-
-(* accessToken changes: the main fetch effect cleans up (cancelled = true *)
-(* for the previous run) and starts a new fetch.                           *)
-TokenRefresh ==
-    /\ refreshes < MaxTokenRefreshes
-    /\ refreshes' = refreshes + 1
-    /\ lastToken' = nextSeq
-    /\ Issue("token")
-    /\ UNCHANGED <<db, shown, notes, mutPending, appliedBy, writes>>
-
-(* The Go API runs its SELECT for this request.                            *)
+\* The Go API runs GET /api/stock-items, one SELECT: one atomic read of db.
 Read(f) ==
-    /\ f.snap = NoSnap
-    /\ fetches' = (fetches \ {f}) \cup {[f EXCEPT !.snap = db]}
-    /\ UNCHANGED <<db, shown, notes, mutPending, nextSeq, appliedBy, lastToken,
-                   writes, refreshes>>
+    /\ ~f.read
+    /\ fetches' = (fetches \ {f}) \cup {[f EXCEPT !.read = TRUE, !.snap = db]}
+    /\ UNCHANGED <<db, nextId, shown, optimistic, notes, latest, lastApplied,
+                   appliedBy, mutPending, toggles, remoteUsed, mutsUsed, togglesUsed>>
 
-MaxApplied == CHOOSE m \in {appliedBy[k] : k \in Kinds} :
-                  \A k \in Kinds : appliedBy[k] <= m
-
-(* TRUE when the response of f never reaches setItems.                     *)
 Dropped(f) ==
-    \/ f.kind = "token" /\ f.seq # lastToken      \* `if (cancelled) return;`
-    \/ Guard = "realtimeOnly" /\ f.kind = "realtime" /\ f.seq < appliedBy["realtime"]
+    \/ Guard = "shared" /\ f.seq < lastApplied
     \/ Guard = "perPath" /\ f.seq < appliedBy[f.kind]
-    \/ Guard = "shared" /\ f.seq < MaxApplied
 
-Resolve(f) ==
-    /\ f.snap # NoSnap
+\* The response reaches applyFetched(fetchId, groupId, data).
+Respond(f) ==
+    /\ f.read
     /\ fetches' = fetches \ {f}
     /\ IF Dropped(f)
-          THEN UNCHANGED <<shown, appliedBy>>
+          THEN UNCHANGED <<shown, lastApplied, appliedBy>>
           ELSE /\ shown' = f.snap
-               /\ appliedBy' = [appliedBy EXCEPT ![f.kind] =
-                                   IF f.seq > @ THEN f.seq ELSE @]
-    /\ UNCHANGED <<db, notes, mutPending, nextSeq, lastToken, writes, refreshes>>
+               /\ lastApplied' = f.seq
+               /\ appliedBy' = [appliedBy EXCEPT ![f.kind] = f.seq]
+    /\ UNCHANGED <<db, nextId, optimistic, notes, latest, mutPending, toggles,
+                   remoteUsed, mutsUsed, togglesUsed>>
 
 Next ==
     \/ RemoteWrite
-    \/ SelfWrite
+    \/ MutationCommit
+    \/ \E w \in mutPending : MutationResponse(w)
+    \/ ToggleStart
+    \/ \E t \in toggles : ToggleCommit(t) \/ ToggleOk(t)
+                          \/ ToggleFailUncommitted(t) \/ ToggleFailCommitted(t)
     \/ Deliver
-    \/ IssueMutationRefetch
-    \/ TokenRefresh
-    \/ \E f \in fetches : Read(f) \/ Resolve(f)
+    \/ \E f \in fetches : Read(f) \/ Respond(f)
 
 Spec == Init /\ [][Next]_vars
 
-(***************************************************************************)
-(* Property: once nothing is pending (no Realtime callback waiting, no     *)
-(* refetch waiting to be issued, no fetch in flight), the list on screen   *)
-(* is the DB's current list.                                               *)
-(***************************************************************************)
-Settled == notes = 0 /\ mutPending = 0 /\ fetches = {}
+\* Nothing is pending: no Realtime callback waiting, no fetch in flight, no own
+\* mutation or toggle awaiting its response.
+Settled == notes = 0 /\ fetches = {} /\ mutPending = {} /\ toggles = {}
 
-SettledShowsLatest == Settled => shown = db
-=============================================================================
+SettledShowsLatest == Settled => shown = db /\ optimistic = {}
+====
