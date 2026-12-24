@@ -31,6 +31,7 @@ on:
       - 'frontend/src/lib/authRedirects.ts'
       - 'frontend/src/lib/jwtClaims.ts'
       - 'frontend/src/lib/sessionCookie.ts'
+      - 'frontend/src/lib/sessionOutcome.ts'
       - 'frontend/src/lib/supabaseClient.ts'
       - 'frontend/src/middleware.ts'
 
