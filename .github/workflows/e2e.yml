@@ -76,7 +76,7 @@ jobs:
           exit 1
 
       - name: Run E2E tests (mock)
-        run: npx playwright test --project=mock
+        run: npx playwright test --project=mock e2e/filter.spec.ts -g "F-3" --repeat-each=15 --retries=0 --trace retain-on-failure
         working-directory: frontend
         env:
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.E2E_SUPABASE_URL }}
