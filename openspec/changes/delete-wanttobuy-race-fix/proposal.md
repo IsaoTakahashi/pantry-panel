@@ -25,3 +25,9 @@
 - `backend/handler/stock_item.go`、`stock_item_test.go`（モック）。モックの repository を使う他のテストも、インターフェースの変更に合わせる
 - `tools/wanttobuy-delete/`（モデル、cfg、`expect.tsv`、`covered.tsv`、README）
 - API の応答の種類（204 / 404 / 409）は変わらない。0 行の削除が 500 から 404 または 409 になる
+
+## ユーザーシナリオとテスト設計
+
+シナリオが 6 件以上（9 件）のため、[`e2e-design.md`](./e2e-design.md) に切り出している（`specs/testing-strategy.md` の「記載上の注意」）。
+
+内訳は、フロントエンドが 1 件（S-1：既存の削除の E2E がそのまま通る。新しい E2E は足さない）、バックエンドが 8 件（B-1〜B-8）。B-1〜B-4 は通常の 204・409・404・他のグループを、Backend Integration（testcontainers）と Backend Unit（モックのハンドラ）で見る。B-5〜B-7 は並行の順序で、行ロックを持たせた別のトランザクションと goroutine の削除を使い、削除がロック待ちに入ったことを `pg_blocking_pids` で確かめてから相手をコミットする（`time.Sleep` に頼らない）。0 行の削除と読み直しのあいだに割り込む順序（B-7）はテストでは作れないので、TLA+ の `Current`（2 ステップにした conditional）で網羅する。B-8 はハンドラが `Get` を呼ばないこと。E2E Preview は使わない。
