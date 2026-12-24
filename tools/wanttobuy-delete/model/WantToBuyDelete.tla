@@ -1,14 +1,16 @@
 ---- MODULE WantToBuyDelete ----
 \* DELETE /api/stock-items/:id racing PATCH wantToBuy on one stock item
-\* (design.md D2-D5 of the openspec change wanttobuy-delete-tla). One SQL
-\* statement is one action; README.md maps every action to code.
+\* (design.md D2-D5 of the openspec change wanttobuy-delete-tla, D4 of
+\* delete-wanttobuy-race-fix). One SQL statement is one action; README.md maps
+\* every action to code.
 
 CONSTANTS
     Deletes,    \* DELETE requests on the item
     Patches,    \* PATCH requests on the item, each setting want_to_buy
     NoLock,     \* lockedBy when no transaction holds the row lock
-    Mode        \* "current": Get, then DELETE ... WHERE id (the code today)
-                \* "conditional": Get, then DELETE ... AND want_to_buy = false
+    Mode        \* "conditional": DELETE ... AND want_to_buy = false, then on
+                \*   0 rows SELECT EXISTS (the code today, since #405)
+                \* "current": Get, then DELETE ... WHERE id (before #405)
                 \* "forUpdate": BEGIN; SELECT ... FOR UPDATE; DELETE; COMMIT
 
 ASSUME Mode \in {"current", "conditional", "forUpdate"}
@@ -18,9 +20,10 @@ NoResponse     == 0
 DeleteStatuses == {204, 404, 409, 500}
 PatchStatuses  == {200, 404}
 \* start: nothing run yet; got: Get read want_to_buy = false;
+\* zero: the conditional DELETE removed 0 rows, the re-read not yet;
 \* locked: SELECT ... FOR UPDATE holds the row; checked: it read false;
 \* deleted: DELETE ran, COMMIT not yet; done: responded.
-Pcs == {"start", "got", "locked", "checked", "deleted", "done"}
+Pcs == {"start", "got", "zero", "locked", "checked", "deleted", "done"}
 
 VARIABLES
     exists,         \* the row is in stock_items (committed, or deleted by the lock holder)
@@ -65,12 +68,12 @@ KeepRow == UNCHANGED <<exists, wtb, deletedWanted>>
 
 Release(d) == lockedBy' = IF lockedBy = d THEN NoLock ELSE lockedBy
 
-\* --- DELETE: current and conditional -------------------------------------------
+\* --- DELETE: current (before #405) ---------------------------------------------
 
 \* repo.Get: SELECT ... WHERE id = $1 AND group_id = $2 (autocommit, no lock).
 \* 0 rows is 404, want_to_buy is 409.
 Get(d) ==
-    /\ Mode \in {"current", "conditional"}
+    /\ Mode = "current"
     /\ pc[d] = "start"
     /\ IF ~exists THEN Respond(d, 404)
        ELSE IF wtb THEN Respond(d, 409)
@@ -78,17 +81,36 @@ Get(d) ==
     /\ KeepRow
     /\ UNCHANGED <<lockedBy, seen, patches>>
 
-\* repo.Delete, one autocommit statement. current: WHERE id only, and 0 rows
-\* (pgx.ErrNoRows) is 500. conditional: AND want_to_buy = false, and 0 rows is
-\* 404 if the row is gone, 409 if it is wanted.
+\* repo.Delete: DELETE ... WHERE id = $1 AND group_id = $2, one autocommit
+\* statement. 0 rows (pgx.ErrNoRows) is 500.
 Delete(d) ==
-    /\ Mode \in {"current", "conditional"}
+    /\ Mode = "current"
     /\ pc[d] = "got"
-    /\ IF Mode = "current"
-       THEN IF exists THEN RemoveRow /\ Respond(d, 204)
-                      ELSE KeepRow /\ Respond(d, 500)
-       ELSE IF exists /\ ~wtb THEN RemoveRow /\ Respond(d, 204)
-                              ELSE KeepRow /\ Respond(d, IF exists THEN 409 ELSE 404)
+    /\ IF exists THEN RemoveRow /\ Respond(d, 204)
+                  ELSE KeepRow /\ Respond(d, 500)
+    /\ UNCHANGED <<lockedBy, seen, patches>>
+
+\* --- DELETE: conditional (the code today) ----------------------------------------
+
+\* repo.DeleteUnlessWantToBuy, first statement: DELETE ... WHERE id = $1 AND
+\* group_id = $2 AND want_to_buy = false (autocommit). 1 row is 204; 0 rows
+\* goes on to the re-read.
+CondDelete(d) ==
+    /\ Mode = "conditional"
+    /\ pc[d] = "start"
+    /\ IF exists /\ ~wtb
+       THEN RemoveRow /\ Respond(d, 204)
+       ELSE KeepRow /\ Goto(d, "zero")
+    /\ UNCHANGED <<lockedBy, seen, patches>>
+
+\* Second statement, after 0 rows: SELECT EXISTS(... WHERE id = $1 AND
+\* group_id = $2). Gone is 404 (pgx.ErrNoRows); there is 409 (ErrWantToBuy),
+\* whatever want_to_buy is now.
+ReRead(d) ==
+    /\ Mode = "conditional"
+    /\ pc[d] = "zero"
+    /\ Respond(d, IF exists THEN 409 ELSE 404)
+    /\ KeepRow
     /\ UNCHANGED <<lockedBy, seen, patches>>
 
 \* --- DELETE: forUpdate -----------------------------------------------------------
@@ -138,7 +160,7 @@ Commit(d) ==
     /\ KeepRow
     /\ UNCHANGED <<seen, patches>>
 
-DeleteStep(d) == Get(d) \/ Delete(d) \/ Lock(d) \/ Check(d) \/ LockedDelete(d) \/ Commit(d)
+DeleteStep(d) == Get(d) \/ Delete(d) \/ CondDelete(d) \/ ReRead(d) \/ Lock(d) \/ Check(d) \/ LockedDelete(d) \/ Commit(d)
 
 \* --- PATCH -----------------------------------------------------------------------
 

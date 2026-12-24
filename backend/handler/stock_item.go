@@ -157,19 +157,13 @@ func (h *StockItemHandler) Delete(c *echo.Context) error {
 		return c.JSON(http.StatusBadRequest, apierror.ErrorResponse{Message: "Invalid ID"})
 	}
 
-	item, err := h.repo.Get(c.Request().Context(), id, authInfo.GroupID)
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return c.JSON(http.StatusNotFound, apierror.ErrorResponse{Message: "Stock item not found"})
-		}
-		return c.JSON(http.StatusInternalServerError, apierror.ErrorResponse{Message: "Internal Server Error"})
+	err = h.repo.DeleteUnlessWantToBuy(c.Request().Context(), id, authInfo.GroupID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return c.JSON(http.StatusNotFound, apierror.ErrorResponse{Message: "Stock item not found"})
 	}
-
-	if item.WantToBuy {
+	if errors.Is(err, repository.ErrWantToBuy) {
 		return c.JSON(http.StatusConflict, apierror.ErrorResponse{Message: "Cannot delete item that is marked as want to buy"})
 	}
-
-	err = h.repo.Delete(c.Request().Context(), id, authInfo.GroupID)
 	if err != nil {
 		return c.JSON(http.StatusInternalServerError, apierror.ErrorResponse{Message: "Internal Server Error"})
 	}

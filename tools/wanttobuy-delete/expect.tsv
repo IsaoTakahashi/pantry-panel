@@ -1,12 +1,14 @@
 # Expected TLC verdict per config (tools/tla/check.sh). See README.md.
 # <config>	<pass|fail>	<pass: properties the config must check | fail: the property that breaks>
-# Current: the code today. A PATCH wantToBuy = true between Get and Delete loses a wanted item
-# (NoWantedDeleted). Fix: #405
-Current	fail	NoWantedDeleted
-# CurrentDoubleDelete: the code today, two DELETEs only. The later Delete removes 0 rows and
-# answers 500 (NoRaceServerError). Fix: #405
-CurrentDoubleDelete	fail	NoRaceServerError
-# FixConditionalDelete: DELETE ... AND want_to_buy = false. Every property holds.
-FixConditionalDelete	pass	TypeOK,NoWantedDeleted,NoRaceServerError,LockSound,EventuallyResponds
-# FixSelectForUpdate: BEGIN; SELECT ... FOR UPDATE; check; DELETE; COMMIT. Every property holds.
+# Current: the code today (#405). DELETE ... AND want_to_buy = false, then on 0 rows a separate
+# SELECT EXISTS: 404 if gone, 409 if there. Every property holds.
+Current	pass	TypeOK,NoWantedDeleted,NoRaceServerError,EventuallyResponds
+# Incident339: the code before #405. A PATCH wantToBuy = true between Get and Delete loses a
+# wanted item (NoWantedDeleted).
+Incident339	fail	NoWantedDeleted
+# Incident339DoubleDelete: the code before #405, two DELETEs only. The later Delete removes
+# 0 rows and answers 500 (NoRaceServerError).
+Incident339DoubleDelete	fail	NoRaceServerError
+# FixSelectForUpdate: BEGIN; SELECT ... FOR UPDATE; check; DELETE; COMMIT. The option #405 did
+# not take. Every property holds.
 FixSelectForUpdate	pass	TypeOK,NoWantedDeleted,NoRaceServerError,LockSound,EventuallyResponds

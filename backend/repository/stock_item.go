@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/google/uuid"
@@ -25,8 +26,14 @@ type StockItemRepository interface {
 	Get(ctx context.Context, id uuid.UUID, groupID uuid.UUID) (*StockItem, error)
 	Create(ctx context.Context, groupID uuid.UUID, name, category string, wantToBuy *bool, sourceURL *string) (*StockItem, error)
 	Update(ctx context.Context, id uuid.UUID, groupID uuid.UUID, params UpdateParams) (*StockItem, error)
-	Delete(ctx context.Context, id uuid.UUID, groupID uuid.UUID) error
+	// DeleteUnlessWantToBuy returns pgx.ErrNoRows if the item does not exist
+	// and ErrWantToBuy if it was not deleted because it is marked want to buy.
+	DeleteUnlessWantToBuy(ctx context.Context, id uuid.UUID, groupID uuid.UUID) error
 }
+
+// ErrWantToBuy is returned by DeleteUnlessWantToBuy when the item is kept
+// because it is marked want to buy.
+var ErrWantToBuy = errors.New("stock item is marked as want to buy")
 
 type UpdateParams struct {
 	Name      *string
