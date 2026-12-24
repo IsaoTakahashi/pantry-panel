@@ -1,12 +1,12 @@
 # Expected TLC verdict per config (tools/tla/check.sh). See README.md.
 # <config>	<pass|fail>	<pass: properties the config must check | fail: the property that breaks>
 # Current: the code today. A PATCH wantToBuy = true between Get and Delete loses a wanted item
-# (NoWantedDeleted). Fix: #TBD
+# (NoWantedDeleted). Fix: #405
 Current	fail	NoWantedDeleted
 # CurrentDoubleDelete: the code today, two DELETEs only. The later Delete removes 0 rows and
-# answers 500 (NoRaceServerError). Fix: #TBD
+# answers 500 (NoRaceServerError). Fix: #405
 CurrentDoubleDelete	fail	NoRaceServerError
 # FixConditionalDelete: DELETE ... AND want_to_buy = false. Every property holds.
-FixConditionalDelete	pass	TypeOK,NoWantedDeleted,NoRaceServerError,EventuallyResponds
+FixConditionalDelete	pass	TypeOK,NoWantedDeleted,NoRaceServerError,LockSound,EventuallyResponds
 # FixSelectForUpdate: BEGIN; SELECT ... FOR UPDATE; check; DELETE; COMMIT. Every property holds.
-FixSelectForUpdate	pass	TypeOK,NoWantedDeleted,NoRaceServerError,EventuallyResponds
+FixSelectForUpdate	pass	TypeOK,NoWantedDeleted,NoRaceServerError,LockSound,EventuallyResponds

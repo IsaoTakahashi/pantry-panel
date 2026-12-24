@@ -2,7 +2,7 @@
 
 `DELETE /api/stock-items/:id` と `PATCH /api/stock-items/:id`（`wantToBuy`）が同じ商品に並行して届いたときの動きを、TLA+ でモデル化したもの（Issue #339、openspec change `wanttobuy-delete-tla` の design.md D2〜D6）。1 つの商品の行と、複数の DELETE・PATCH のリクエストを、Postgres の SQL 文の単位で交互に実行する。
 
-修正 Issue: #TBD
+修正 Issue: #405
 
 ```sh
 tools/tla/check.sh tools/wanttobuy-delete            # 全設定を検査し、expect.tsv と照合する
@@ -18,17 +18,18 @@ tools/tla/check.sh --rehash tools/wanttobuy-delete   # 実装と照合し直し�
 | `TypeOK` | 不変条件 | 変数の型 |
 | `NoWantedDeleted` | 不変条件 | `want_to_buy = true` の行を、どの DELETE も削除しない（ゴースト変数 `deletedWanted` が偽のまま） |
 | `NoRaceServerError` | 不変条件 | DELETE の応答が 500 にならない |
+| `LockSound` | 不変条件 | 行ロックを持つ DELETE は `locked`・`checked`・`deleted` のどれかの段階にいる。ロックを持つあいだに行が消えていれば、持ち主は `deleted` の段階にいる（ロックの扱いの健全性。修正案の 2 設定で検査する） |
 | `EventuallyResponds` | 時相 | すべての DELETE と PATCH がいずれ応答する |
 
-`EventuallyResponds` は、各リクエストの action（`DeleteStep(d)`、`Patch(p)`）に弱公平性を置いて検査する。全リクエストが応答すると有効な action が無くなるので、cfg は `CHECK_DEADLOCK FALSE` にしている。ロック待ちが解けないリクエストは、この性質の破れとして出る。
+`EventuallyResponds` は、各リクエストの action（`DeleteStep(d)`、`Patch(p)`）に弱公平性を置いて検査する。全リクエストが応答すると有効な action が無くなるので、cfg は `CHECK_DEADLOCK FALSE` にしている。ロック待ちが解けないリクエストは、この性質の破れとして出る。弱公平性で足りるのは、各 DELETE が行ロックを取るのが高々 1 回だからで、他の DELETE が応答し終えればロックは空いたままになる（DELETE を 3 つにしても成り立つことを確かめた）。ロックを取り直す DELETE（再試行のループなど）を入れるなら、ロックを取れないまま待たされ続けうるので、`DeleteStep` に強公平性が要る。
 
 ## 設定と期待する判定
 
 | 設定 | `Mode` | `Deletes` | `Patches` | 検査する性質 | 期待 |
 |------|------|------|------|------|------|
-| `Current` | current | {d1} | {p1} | `NoWantedDeleted` | fail |
-| `CurrentDoubleDelete` | current | {d1, d2} | {} | `NoRaceServerError` | fail |
-| `FixConditionalDelete` | conditional | {d1, d2} | {p1, p2} | `TypeOK`、`NoWantedDeleted`、`NoRaceServerError`、`EventuallyResponds` | pass |
+| `Current` | current | {d1} | {p1} | `TypeOK`、`NoWantedDeleted` | fail（`NoWantedDeleted`） |
+| `CurrentDoubleDelete` | current | {d1, d2} | {} | `TypeOK`、`NoRaceServerError` | fail（`NoRaceServerError`） |
+| `FixConditionalDelete` | conditional | {d1, d2} | {p1, p2} | `TypeOK`、`NoWantedDeleted`、`NoRaceServerError`、`LockSound`、`EventuallyResponds` | pass |
 | `FixSelectForUpdate` | forUpdate | {d1, d2} | {p1, p2} | 同上 | pass |
 
 `expect.tsv` の fail は破れる性質を 1 つだけ書く規則なので（TLC は最初の破れで止まる）、今のコードの 2 つの穴を別の設定に分けた。`Current` はリクエストを 1 つずつにして反例を最短にし、`CurrentDoubleDelete` は PATCH を無くして、`want_to_buy` の穴が先に出ないようにした。
@@ -63,7 +64,7 @@ tools/tla/check.sh --rehash tools/wanttobuy-delete   # 実装と照合し直し�
 
 ## 反例の読み方
 
-`check.sh` は TLC のログを一時ディレクトリに残し、最後の行に場所を出す。`<設定>.log` の `State N: <action 名 ...>` が反例の各手順で、その下に変数の値が並ぶ。見る変数は `exists`、`wtb`、`pc`、`resp`、`patchResp`、`deletedWanted`。
+`check.sh` は TLC のログを一時ディレクトリに残し、最後の行に場所を出す。`<設定>.log` の `State N: <action 名 ...>` が反例の各手順で、その下に変数の値が並ぶ。見る変数は `exists`、`wtb`、`pc`、`resp`、`patchResp`、`deletedWanted`。TLC は複数のワーカーで動くので、下の要約の d1 と d2 は、実行によって入れ替わることがある。
 
 ### Current
 
@@ -96,7 +97,7 @@ exists=TRUE, wtb=FALSE
 |---|---|---|
 | 変更の大きさ | `repo.Delete` の SQL に `AND want_to_buy = false` を足し、0 行のときの応答を決める | `repo` にトランザクションの関数を足し、ハンドラの `Get` → 確認 → `Delete` をその中に移す |
 | 守り方 | 削除の文が、その瞬間の行で `want_to_buy` を確かめる。`Get` の結果に頼らない | 確認から削除まで行ロックで PATCH を止める |
-| 0 行のとき | 行が無ければ 404、`want_to_buy` なら 409 を返せる（区別には、もう一度 `SELECT` するか、`DELETE ... RETURNING` と組み合わせる工夫が要る）。どちらにするかは修正 Issue で決める。モデルは「500 にしない」ことだけを表す | ロックを待った後の `SELECT ... FOR UPDATE` が 0 行を返すので、自然に 404 になる |
+| 0 行のとき | 行が無ければ 404、`want_to_buy` なら 409 を返せる。ただし区別には、0 行のあとにもう一度 `SELECT` が要る。そのあいだに PATCH が `want_to_buy` を true から false に戻すと、「0 行しか消えなかったのに、行は `want_to_buy = false` で残っている」状態になる。修正（#405）は、そこで 500 を返してはならない（409 を返すか、やり直す）。モデルは DELETE と 0 行の判定を 1 つの action にまとめているので、この経路は検査していない。どの応答にするかは #405 で決める | ロックを待った後の `SELECT ... FOR UPDATE` が 0 行を返すので、自然に 404 になる |
 | 並行性 | ロックを持たない。DELETE と PATCH は待たない | DELETE のトランザクションのあいだ、同じ商品への PATCH と DELETE が待つ（1 行だけなので短い） |
 | 実装上の注意 | `Get` は残してよい（404 と 409 の早期判定）。最終的な判断は DELETE の文が行う | トランザクションの `ROLLBACK` を、すべてのエラー経路で確実に行う |
 

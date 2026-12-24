@@ -99,7 +99,7 @@ Delete(d) ==
 Lock(d) ==
     /\ Mode = "forUpdate"
     /\ pc[d] = "start"
-    /\ lockedBy \in {NoLock, d}
+    /\ lockedBy = NoLock
     /\ IF ~exists
        THEN Respond(d, 404) /\ UNCHANGED <<lockedBy, seen>>
        ELSE /\ lockedBy' = d
@@ -171,6 +171,11 @@ Next == (\E d \in Deletes: DeleteStep(d)) \/ (\E p \in Patches: Patch(p))
 \* Every request in flight can run its next statement eventually. Once all
 \* have answered nothing is enabled, so the configs turn off deadlock checking;
 \* EventuallyResponds catches a request that waits forever instead.
+\* Weak fairness is enough for any number of DELETEs: each one takes the row
+\* lock at most once and its holder always runs on, so once the others have
+\* answered the lock stays free and a waiting Lock(d) stays enabled. (Checked
+\* with three DELETEs.) A DELETE that could lock again, e.g. a retry loop,
+\* could be starved and would need strong fairness on DeleteStep.
 Spec == Init /\ [][Next]_vars
              /\ \A d \in Deletes: WF_vars(DeleteStep(d))
              /\ \A p \in Patches: WF_vars(Patch(p))
@@ -180,6 +185,12 @@ Spec == Init /\ [][Next]_vars
 NoWantedDeleted == ~deletedWanted
 
 NoRaceServerError == \A d \in Deletes: resp[d] # 500
+
+\* The row lock is held only between Lock and Commit (or a 409 / 500 release),
+\* and the row disappears under it only by its holder's LockedDelete.
+LockSound ==
+    /\ lockedBy # NoLock => pc[lockedBy] \in {"locked", "checked", "deleted"}
+    /\ (lockedBy # NoLock /\ ~exists) => pc[lockedBy] = "deleted"
 
 EventuallyResponds ==
     <>(/\ \A d \in Deletes: resp[d] # NoResponse
