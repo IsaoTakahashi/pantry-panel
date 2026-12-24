@@ -14,6 +14,6 @@
 
 ## 3. 仕上げ
 
-- [ ] 3.1 反例が出たら修正用の Issue を作り、README と `expect.tsv` からリンクする
+- [x] 3.1 反例が出たら修正用の Issue を作り、README と `expect.tsv` からリンクする
 - [ ] 3.2 PR を作り、formal の CI が成功することを確かめる
 - [ ] 3.3 `openspec validate` を通し、ブランチ上で archive する
