@@ -39,8 +39,8 @@ function expected(eligible: boolean, events: Ev[]) {
 }
 
 describe("render timing collector (model-based)", () => {
-  it("送信は 1 ページロードにつき高々 1 回で、参照モデルと一致する", () => {
-    fc.assert(
+  it("送信は 1 ページロードにつき高々 1 回で、参照モデルと一致する", async () => {
+    await fc.assert(
       fc.property(
         fc.boolean(),
         fc.array(eventArb, { maxLength: 30 }),
@@ -68,8 +68,8 @@ describe("render timing collector (model-based)", () => {
     );
   });
 
-  it("send が常に例外を投げても、どんなイベント列でも例外は漏れず送信は高々 1 回", () => {
-    fc.assert(
+  it("send が常に例外を投げても、どんなイベント列でも例外は漏れず送信は高々 1 回", async () => {
+    await fc.assert(
       fc.property(fc.array(eventArb, { maxLength: 30 }), (events) => {
         let n = 0;
         const collector = createRenderTimingCollector({
