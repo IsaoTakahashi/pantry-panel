@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -22,11 +23,11 @@ import (
 )
 
 type mockStockItemRepo struct {
-	listFn   func(ctx context.Context, groupID uuid.UUID) ([]repository.StockItem, error)
-	getFn    func(ctx context.Context, id uuid.UUID, groupID uuid.UUID) (*repository.StockItem, error)
-	createFn func(ctx context.Context, groupID uuid.UUID, name, category string, wantToBuy *bool, sourceURL *string) (*repository.StockItem, error)
-	updateFn func(ctx context.Context, id uuid.UUID, groupID uuid.UUID, params repository.UpdateParams) (*repository.StockItem, error)
-	deleteFn func(ctx context.Context, id uuid.UUID, groupID uuid.UUID) error
+	listFn                  func(ctx context.Context, groupID uuid.UUID) ([]repository.StockItem, error)
+	getFn                   func(ctx context.Context, id uuid.UUID, groupID uuid.UUID) (*repository.StockItem, error)
+	createFn                func(ctx context.Context, groupID uuid.UUID, name, category string, wantToBuy *bool, sourceURL *string) (*repository.StockItem, error)
+	updateFn                func(ctx context.Context, id uuid.UUID, groupID uuid.UUID, params repository.UpdateParams) (*repository.StockItem, error)
+	deleteUnlessWantToBuyFn func(ctx context.Context, id uuid.UUID, groupID uuid.UUID) error
 }
 
 func (m *mockStockItemRepo) List(ctx context.Context, groupID uuid.UUID) ([]repository.StockItem, error) {
@@ -41,8 +42,8 @@ func (m *mockStockItemRepo) Create(ctx context.Context, groupID uuid.UUID, name,
 func (m *mockStockItemRepo) Update(ctx context.Context, id uuid.UUID, groupID uuid.UUID, params repository.UpdateParams) (*repository.StockItem, error) {
 	return m.updateFn(ctx, id, groupID, params)
 }
-func (m *mockStockItemRepo) Delete(ctx context.Context, id uuid.UUID, groupID uuid.UUID) error {
-	return m.deleteFn(ctx, id, groupID)
+func (m *mockStockItemRepo) DeleteUnlessWantToBuy(ctx context.Context, id uuid.UUID, groupID uuid.UUID) error {
+	return m.deleteUnlessWantToBuyFn(ctx, id, groupID)
 }
 
 // setupRouterWithAuth creates a router that injects the given AuthInfo via middleware.
@@ -465,91 +466,63 @@ func TestUpdate(t *testing.T) {
 }
 
 func TestDelete(t *testing.T) {
-	t.Run("success", func(t *testing.T) {
-		testGroupID := uuid.New()
-		mock := &mockStockItemRepo{
-			getFn: func(_ context.Context, id uuid.UUID, groupID uuid.UUID) (*repository.StockItem, error) {
-				assert.Equal(t, testGroupID, groupID)
-				return &repository.StockItem{
-					ID:        id,
-					Name:      "醤油",
-					Category:  "調味料",
-					WantToBuy: false,
-					GroupID:   testGroupID,
-				}, nil
-			},
-			deleteFn: func(_ context.Context, _ uuid.UUID, groupID uuid.UUID) error {
-				assert.Equal(t, testGroupID, groupID)
-				return nil
-			},
-		}
-		h := NewStockItemHandler(mock)
-		e := setupRouterWithAuth(h, &middleware.AuthInfo{UserID: uuid.New(), GroupID: testGroupID, Role: "owner"})
-
-		id := uuid.New()
-		req := httptest.NewRequest(http.MethodDelete, "/api/stock-items/"+id.String(), nil)
-		rec := httptest.NewRecorder()
-		e.ServeHTTP(rec, req)
-
-		assert.Equal(t, http.StatusNoContent, rec.Code)
-	})
-
-	t.Run("invalid_id", func(t *testing.T) {
-		testGroupID := uuid.New()
-		mock := &mockStockItemRepo{
-			deleteFn: func(_ context.Context, _ uuid.UUID, _ uuid.UUID) error {
-				return nil
-			},
-		}
-		h := NewStockItemHandler(mock)
-		e := setupRouterWithAuth(h, &middleware.AuthInfo{UserID: uuid.New(), GroupID: testGroupID, Role: "owner"})
-
-		req := httptest.NewRequest(http.MethodDelete, "/api/stock-items/invalid-uuid", nil)
-		rec := httptest.NewRecorder()
-		e.ServeHTTP(rec, req)
-
-		assert.Equal(t, http.StatusBadRequest, rec.Code)
-	})
-
-	t.Run("not_found", func(t *testing.T) {
-		testGroupID := uuid.New()
+	// Scenarios: B-1, B-2, B-3, B-6, B-7, B-8
+	type result struct {
+		status  int
+		message string
+	}
+	sendDelete := func(t *testing.T, path string, groupID uuid.UUID, deleteErr error) (result, int) {
+		t.Helper()
+		calls := 0
 		mock := &mockStockItemRepo{
 			getFn: func(_ context.Context, _ uuid.UUID, _ uuid.UUID) (*repository.StockItem, error) {
-				return nil, pgx.ErrNoRows
+				t.Errorf("Get must not be called")
+				return nil, errors.New("Get must not be called")
+			},
+			deleteUnlessWantToBuyFn: func(_ context.Context, id uuid.UUID, gotGroupID uuid.UUID) error {
+				calls++
+				assert.Equal(t, "/api/stock-items/"+id.String(), path)
+				assert.Equal(t, groupID, gotGroupID)
+				return deleteErr
 			},
 		}
-		h := NewStockItemHandler(mock)
-		e := setupRouterWithAuth(h, &middleware.AuthInfo{UserID: uuid.New(), GroupID: testGroupID, Role: "owner"})
-
-		id := uuid.New()
-		req := httptest.NewRequest(http.MethodDelete, "/api/stock-items/"+id.String(), nil)
+		e := setupRouterWithAuth(NewStockItemHandler(mock), &middleware.AuthInfo{UserID: uuid.New(), GroupID: groupID, Role: "owner"})
+		req := httptest.NewRequest(http.MethodDelete, path, nil)
 		rec := httptest.NewRecorder()
 		e.ServeHTTP(rec, req)
 
-		assert.Equal(t, http.StatusNotFound, rec.Code)
-	})
-
-	t.Run("want_to_buy_true", func(t *testing.T) {
-		testGroupID := uuid.New()
-		mock := &mockStockItemRepo{
-			getFn: func(_ context.Context, id uuid.UUID, _ uuid.UUID) (*repository.StockItem, error) {
-				return &repository.StockItem{
-					ID:        id,
-					Name:      "醤油",
-					Category:  "調味料",
-					WantToBuy: true,
-					GroupID:   testGroupID,
-				}, nil
-			},
+		var body struct {
+			Message string `json:"message"`
 		}
-		h := NewStockItemHandler(mock)
-		e := setupRouterWithAuth(h, &middleware.AuthInfo{UserID: uuid.New(), GroupID: testGroupID, Role: "owner"})
+		if rec.Body.Len() > 0 {
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+		}
+		return result{status: rec.Code, message: body.Message}, calls
+	}
 
-		id := uuid.New()
-		req := httptest.NewRequest(http.MethodDelete, "/api/stock-items/"+id.String(), nil)
-		rec := httptest.NewRecorder()
-		e.ServeHTTP(rec, req)
+	tests := []struct {
+		name      string
+		deleteErr error
+		want      result
+	}{
+		{"success", nil, result{http.StatusNoContent, ""}},
+		{"not_found", pgx.ErrNoRows, result{http.StatusNotFound, "Stock item not found"}},
+		{"not_found_wrapped", fmt.Errorf("delete: %w", pgx.ErrNoRows), result{http.StatusNotFound, "Stock item not found"}},
+		{"want_to_buy", repository.ErrWantToBuy, result{http.StatusConflict, "Cannot delete item that is marked as want to buy"}},
+		{"want_to_buy_wrapped", fmt.Errorf("delete: %w", repository.ErrWantToBuy), result{http.StatusConflict, "Cannot delete item that is marked as want to buy"}},
+		{"internal_error", errors.New("connection refused"), result{http.StatusInternalServerError, "Internal Server Error"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, calls := sendDelete(t, "/api/stock-items/"+uuid.New().String(), uuid.New(), tt.deleteErr)
+			assert.Equal(t, tt.want, got)
+			assert.Equal(t, 1, calls, "DeleteUnlessWantToBuy must be called exactly once")
+		})
+	}
 
-		assert.Equal(t, http.StatusConflict, rec.Code)
+	t.Run("invalid_id", func(t *testing.T) {
+		got, calls := sendDelete(t, "/api/stock-items/invalid-uuid", uuid.New(), nil)
+		assert.Equal(t, http.StatusBadRequest, got.status)
+		assert.Equal(t, 0, calls, "the repository must not be called for an invalid id")
 	})
 }

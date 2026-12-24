@@ -5,8 +5,10 @@ import (
 	"log"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -346,13 +348,14 @@ func TestUpdate_DuplicateName(t *testing.T) {
 	assert.Error(t, err, "should not allow updating to duplicate name")
 }
 
-func TestDelete_Success(t *testing.T) {
+func TestDeleteUnlessWantToBuy_Success(t *testing.T) {
+	// Scenario: B-1
 	pool, groupID := setupTestDB(t)
 	repo := NewPgStockItemRepository(pool)
 
 	item, err := repo.Create(context.Background(), groupID, "醤油", "調味料", nil, nil)
 	require.NoError(t, err)
-	err = repo.Delete(context.Background(), item.ID, groupID)
+	err = repo.DeleteUnlessWantToBuy(context.Background(), item.ID, groupID)
 	require.NoError(t, err)
 
 	items, err := repo.List(context.Background(), groupID)
@@ -360,12 +363,188 @@ func TestDelete_Success(t *testing.T) {
 	assert.Len(t, items, 0)
 }
 
-func TestDelete_NotFound(t *testing.T) {
+func TestDeleteUnlessWantToBuy_WantToBuy(t *testing.T) {
+	// Scenario: B-2
+	pool, groupID := setupTestDB(t)
+	repo := NewPgStockItemRepository(pool)
+	ctx := context.Background()
+
+	item, err := repo.Create(ctx, groupID, "醤油", "調味料", boolPtr(true), nil)
+	require.NoError(t, err)
+	err = repo.DeleteUnlessWantToBuy(ctx, item.ID, groupID)
+	assert.ErrorIs(t, err, ErrWantToBuy)
+
+	got, err := repo.Get(ctx, item.ID, groupID)
+	require.NoError(t, err, "a want-to-buy item must not be deleted")
+	assert.True(t, got.WantToBuy)
+}
+
+func TestDeleteUnlessWantToBuy_NotFound(t *testing.T) {
+	// Scenario: B-3
 	pool, groupID := setupTestDB(t)
 	repo := NewPgStockItemRepository(pool)
 
-	err := repo.Delete(context.Background(), uuid.New(), groupID)
-	assert.Error(t, err, "should return error when deleting non-existent item")
+	err := repo.DeleteUnlessWantToBuy(context.Background(), uuid.New(), groupID)
+	assert.ErrorIs(t, err, pgx.ErrNoRows)
+	assert.NotErrorIs(t, err, ErrWantToBuy)
+}
+
+func TestDeleteUnlessWantToBuy_OtherGroupItemNotDeletable(t *testing.T) {
+	// Scenario: B-4
+	pool, groupAID := setupTestDB(t)
+	repo := NewPgStockItemRepository(pool)
+	ctx := context.Background()
+
+	x, err := repo.Create(ctx, groupAID, "醤油", "調味料", nil, nil)
+	require.NoError(t, err)
+	y, err := repo.Create(ctx, groupAID, "味噌", "調味料", boolPtr(true), nil)
+	require.NoError(t, err)
+
+	var groupBID uuid.UUID
+	err = pool.QueryRow(ctx, "INSERT INTO groups (name) VALUES ('グループB') RETURNING id").Scan(&groupBID)
+	require.NoError(t, err)
+
+	err = repo.DeleteUnlessWantToBuy(ctx, x.ID, groupBID)
+	assert.ErrorIs(t, err, pgx.ErrNoRows, "group B must not see group A's item")
+	err = repo.DeleteUnlessWantToBuy(ctx, y.ID, groupBID)
+	assert.ErrorIs(t, err, pgx.ErrNoRows, "group B must not learn that group A's want-to-buy item exists")
+
+	items, err := repo.List(ctx, groupAID)
+	require.NoError(t, err)
+	assert.Len(t, items, 2)
+}
+
+func TestDeleteUnlessWantToBuy_AfterWantToBuyCommitted(t *testing.T) {
+	// Scenario: B-5 (a)
+	pool, groupID := setupTestDB(t)
+	repo := NewPgStockItemRepository(pool)
+	ctx := context.Background()
+
+	item, err := repo.Create(ctx, groupID, "醤油", "調味料", nil, nil)
+	require.NoError(t, err)
+	_, err = repo.Update(ctx, item.ID, groupID, UpdateParams{WantToBuy: boolPtr(true)})
+	require.NoError(t, err)
+
+	err = repo.DeleteUnlessWantToBuy(ctx, item.ID, groupID)
+	assert.ErrorIs(t, err, ErrWantToBuy)
+
+	got, err := repo.Get(ctx, item.ID, groupID)
+	require.NoError(t, err, "a want-to-buy item must not be deleted")
+	assert.True(t, got.WantToBuy)
+}
+
+// deleteWhileLocked runs DeleteUnlessWantToBuy while another transaction holds
+// the row lock taken by lockSQL ($1 is the item id), waits until the delete is
+// blocked by that transaction, commits it, and returns the delete's result.
+func deleteWhileLocked(t *testing.T, pool *pgxpool.Pool, repo *PgStockItemRepository, id, groupID uuid.UUID, lockSQL string) error {
+	t.Helper()
+	ctx := context.Background()
+
+	tx, err := pool.Begin(ctx)
+	require.NoError(t, err)
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var pid int
+	require.NoError(t, tx.QueryRow(ctx, "SELECT pg_backend_pid()").Scan(&pid))
+	tag, err := tx.Exec(ctx, lockSQL, id)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, tag.RowsAffected())
+
+	done := make(chan error, 1)
+	go func() {
+		dctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		done <- repo.DeleteUnlessWantToBuy(dctx, id, groupID)
+	}()
+
+	waitUntilBlockedBy(t, pool, pid, done)
+	require.NoError(t, tx.Commit(ctx))
+
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(5 * time.Second):
+		t.Fatal("delete did not finish within 5s after the other transaction committed")
+		return nil
+	}
+}
+
+// waitUntilBlockedBy polls until some backend waits on a lock held by pid.
+// It fails at once if the delete finishes before it ever blocks.
+func waitUntilBlockedBy(t *testing.T, pool *pgxpool.Pool, pid int, done <-chan error) {
+	t.Helper()
+	ctx := context.Background()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		select {
+		case err := <-done:
+			t.Fatalf("delete finished before waiting for the row lock (err = %v)", err)
+		default:
+		}
+		var blocked bool
+		require.NoError(t, pool.QueryRow(ctx,
+			"SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid)))",
+			pid).Scan(&blocked))
+		if blocked {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("delete did not wait for the row lock within 5s")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestDeleteUnlessWantToBuy_WaitsForUncommittedWantToBuy(t *testing.T) {
+	// Scenario: B-5 (b)
+	pool, groupID := setupTestDB(t)
+	repo := NewPgStockItemRepository(pool)
+	ctx := context.Background()
+
+	item, err := repo.Create(ctx, groupID, "醤油", "調味料", nil, nil)
+	require.NoError(t, err)
+
+	err = deleteWhileLocked(t, pool, repo, item.ID, groupID,
+		"UPDATE stock_items SET want_to_buy = true WHERE id = $1")
+	assert.ErrorIs(t, err, ErrWantToBuy)
+
+	got, err := repo.Get(ctx, item.ID, groupID)
+	require.NoError(t, err, "a want-to-buy item must not be deleted")
+	assert.True(t, got.WantToBuy)
+}
+
+func TestDeleteUnlessWantToBuy_DeletesAfterUncommittedUnrelatedUpdate(t *testing.T) {
+	// Scenario: B-5 (control)
+	pool, groupID := setupTestDB(t)
+	repo := NewPgStockItemRepository(pool)
+	ctx := context.Background()
+
+	item, err := repo.Create(ctx, groupID, "醤油", "調味料", nil, nil)
+	require.NoError(t, err)
+
+	err = deleteWhileLocked(t, pool, repo, item.ID, groupID,
+		"UPDATE stock_items SET name = 'こいくち醤油' WHERE id = $1")
+	require.NoError(t, err)
+
+	_, err = repo.Get(ctx, item.ID, groupID)
+	assert.ErrorIs(t, err, pgx.ErrNoRows, "the item must be deleted")
+}
+
+func TestDeleteUnlessWantToBuy_ConcurrentDeleteReturnsNotFound(t *testing.T) {
+	// Scenario: B-6
+	pool, groupID := setupTestDB(t)
+	repo := NewPgStockItemRepository(pool)
+	ctx := context.Background()
+
+	item, err := repo.Create(ctx, groupID, "醤油", "調味料", nil, nil)
+	require.NoError(t, err)
+
+	err = deleteWhileLocked(t, pool, repo, item.ID, groupID,
+		"DELETE FROM stock_items WHERE id = $1")
+	assert.ErrorIs(t, err, pgx.ErrNoRows)
+
+	_, err = repo.Get(ctx, item.ID, groupID)
+	assert.ErrorIs(t, err, pgx.ErrNoRows)
 }
 
 func TestCreate_SameNameDifferentGroup(t *testing.T) {

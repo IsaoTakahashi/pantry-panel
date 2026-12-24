@@ -62,15 +62,30 @@ func (r *PgStockItemRepository) Update(ctx context.Context, id uuid.UUID, groupI
 	return pgx.CollectExactlyOneRow(rows, pgx.RowToAddrOfStructByName[StockItem])
 }
 
-func (r *PgStockItemRepository) Delete(ctx context.Context, id uuid.UUID, groupID uuid.UUID) error {
+// DeleteUnlessWantToBuy deletes the item in one statement only while
+// want_to_buy is false, so a concurrent PATCH cannot slip in between a check
+// and the delete. When no row is deleted it reads again: pgx.ErrNoRows if the
+// item is gone, ErrWantToBuy if it is still there.
+func (r *PgStockItemRepository) DeleteUnlessWantToBuy(ctx context.Context, id uuid.UUID, groupID uuid.UUID) error {
 	result, err := r.pool.Exec(ctx,
-		"DELETE FROM stock_items WHERE id = $1 AND group_id = $2",
+		"DELETE FROM stock_items WHERE id = $1 AND group_id = $2 AND want_to_buy = false",
 		id, groupID)
 	if err != nil {
 		return err
 	}
-	if result.RowsAffected() == 0 {
+	if result.RowsAffected() == 1 {
+		return nil
+	}
+
+	var exists bool
+	err = r.pool.QueryRow(ctx,
+		"SELECT EXISTS(SELECT 1 FROM stock_items WHERE id = $1 AND group_id = $2)",
+		id, groupID).Scan(&exists)
+	if err != nil {
+		return err
+	}
+	if !exists {
 		return pgx.ErrNoRows
 	}
-	return nil
+	return ErrWantToBuy
 }
