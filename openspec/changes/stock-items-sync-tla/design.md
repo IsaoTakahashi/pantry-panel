@@ -28,11 +28,12 @@
 書き込みを、コミットされた順に番号を振った「書き込み」の集合で表す。
 
 - `db`：コミット済みの書き込みの集合
-- `shown`：画面の一覧に反映済みの書き込みの集合。取得の応答は、サーバーが読んだ時点の `db` で置き換える。手元への反映は `shown ∪ {w}`
-- 切り替えの先行反映は、まだコミットされていない「意図」を表す印 `optimistic` で表す（`shown` には入れない）。書き戻しで印を消す
+- `shown`：画面の一覧に反映済みの書き込みの集合。取得の応答は、サーバーが読んだ時点の `db` で置き換える
+- 手元への反映（`applyLocal`）は、和集合ではなく「行の置き換え」として表す：`shown' = ((shown \ X) ∪ Y) ∪ {w}`。`addStockItem` / `replaceStockItem` は、API の応答（その書き込みのコミット時点の行全体、`UPDATE ... RETURNING`）で商品を置き換えるので、同じ商品へのより新しい書き込みがすでに画面にあれば消える（X ⊆ `shown` のうち w より後の書き込み）。また、同じ商品へのより古い書き込みでまだ画面に無いものは入る（Y ⊆ `db \ shown` のうち w より前の書き込み）。どの書き込みが同じ商品かはモデルに持たないので、X と Y はどの部分集合も取りうる（広めに表す）
+- 切り替えの先行反映は、まだコミットされていない「意図」を表す印 `optimistic` で表す（`shown` には入れない）。書き戻しは、クリック時の一覧 `base` の値に戻すので、クリック後に画面に入った書き込み（自分や他の端末の切り替え）が消えうる（`shown \ base` の部分集合を消す。自分の作成・保存・画像・削除は既存の商品の want_to_buy を変えないので除く）
 - 性質 `SettledShowsLatest == Settled => shown = db /\ optimistic = {}`
 
-版番号だと「古い一覧に自分の変更だけを当てた」状態を表せないため、集合にする。書き込みが何の値かは見ない（同じ行への書き込みの上書き関係は抽象化する。性質は「どの書き込みまで見えているか」で判定する）。
+版番号だと「古い一覧に自分の変更だけを当てた」状態を表せないため、集合にする。書き込みが何の値かは見ない。性質は「どの書き込みまで見えているか」で判定する。
 
 ### D2. 書き込みの種類
 - 他の端末の書き込み：コミットされ、Realtime の通知が 1 つ増える
@@ -53,19 +54,22 @@
 定数 `RefetchAfterToggleFailure`（BOOLEAN）。TRUE が今のコード、FALSE が #389 の前。
 
 ### D5. 設定と期待
-| 設定 | Guard | RefetchAfterToggleFailure | 期待 |
-|---|---|---|---|
-| Current | shared | TRUE | pass：TypeOK, SettledShowsLatest |
-| Incident338 | none | TRUE | fail：SettledShowsLatest |
-| Incident389 | shared | FALSE | fail：SettledShowsLatest |
-| PerPathGuard | perPath | TRUE | fail：SettledShowsLatest |
+定数 `OverwriteNewer`（BOOLEAN）で、`applyLocal` が新しい書き込みを消すか（X）を切り替える。TRUE が今のコード。
 
-旧モデルの `Fixed.cfg`、`RealtimeOnlyGuard.cfg` は消す（`Current` と `PerPathGuard` で足りる）。各設定が期待どおりの理由で破れる（別の経路で偶然破れていない）ことを、反例の手順を読んで確かめる。
+| 設定 | Guard | RefetchAfterToggleFailure | OverwriteNewer | 期待 |
+|---|---|---|---|---|
+| Current | shared | TRUE | TRUE | fail：SettledShowsLatest（既知の発見 #415。#415 を直したら pass に変える） |
+| CurrentNoOverwrite | shared | TRUE | FALSE | pass：TypeOK, SettledShowsLatest（#415 の修正の目標。他の経路が成り立つことを守る） |
+| Incident338 | none | TRUE | FALSE | fail：SettledShowsLatest |
+| Incident389 | shared | FALSE | FALSE | fail：SettledShowsLatest |
+| PerPathGuard | perPath | TRUE | FALSE | fail：SettledShowsLatest |
+
+fail の 3 設定は `OverwriteNewer = FALSE` にして、#415 の経路で先に破れないようにする。旧モデルの `Fixed.cfg`、`RealtimeOnlyGuard.cfg` は消す。各設定が期待どおりの理由で破れる（別の経路で偶然破れていない）ことを、反例の手順を読んで確かめる。
 
 ### D6. 置き場所と CI
-`tools/auth-session/` と同じ形にする。`covered.tsv`：`useStockItems.ts`、`useStockItemsRealtime.ts`、`StockItemsClient.tsx`（必要なら）。旧モデルにあった backend の 2 ファイルは、GET が 1 文の SELECT であることしか使わないので外す（README に前提として書く）。`formal.yml` に paths と `if: ${{ !cancelled() }}` の step を足す。
+`tools/auth-session/` と同じ形にする。`covered.tsv`：`useStockItems.ts`、`useStockItemsRealtime.ts`、`stockItemsList.ts`（`applyLocal` の行の置き換えはここにある）。`StockItemsClient.tsx` は `initialItems` を渡すだけなので入れない。旧モデルにあった backend の 2 ファイルは、GET が 1 文の SELECT であることしか使わないので外す（README に前提として書く）。`formal.yml` に paths と `if: ${{ !cancelled() }}` の step を足す。
 
 ## Risks / Trade-offs
 
-- [書き込みの値を見ない抽象] 「同じ行の古い値が新しい値を上書きする」ことを、反映済みの集合の違いとして間接的に捉える → `shown = db` は「どの書き込みまで見えているか」が一致すること。値の一致より強いか同等なので、pass は安全側
-- [状態空間] 書き込み 2〜3、取得の並行で数千〜数万状態の見込み。CI の時間は数秒
+- [書き込みの値を見ない抽象] 同じ商品への書き込みの上書き関係は、X / Y の部分集合で広めに表す。広めに表すと、実際には起きない手順で反例が出ることはあっても、起きる手順を見落とすことはない。逆に `applyLocal` を `shown ∪ {w}`（和集合）で表すと、置き換えで新しい書き込みが消える手順がモデルから無くなり、#415 が隠れて `Current` が pass する。和集合は実際の挙動より狭いので、pass は安全側にならない
+- [状態空間] 書き込み 3 つでも、Realtime の通知ごとの取得が並行して百万単位になる。`"shared"` のときだけ VIEW で、捨てられることが決まった取得の中身と連番の絶対値を同一視して減らす（`CurrentNoOverwrite` で約 18 万状態、数秒）。VIEW は連番による破棄を前提にするので、`"none"` と `"perPath"` では使わない
