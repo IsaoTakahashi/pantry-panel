@@ -7,6 +7,10 @@ import {
   errorArbs,
   type LabeledError,
 } from "@/test-utils/authErrorArbitraries";
+import {
+  expectAllPositive,
+  sampleWithSeed,
+} from "@/test-utils/pbtDistribution";
 
 // classify-session-pbt: middleware 全体のプロパティベーステスト（M-1〜M-6）。
 // 例ベースのテストは middleware.test.ts に残す。
@@ -303,19 +307,20 @@ function lastWrites(scenario: Scenario): Map<string, Written> {
   return map;
 }
 
-// 失効させるべき名前: request にあった auth の名前 ∪ setAll で書いた auth の名前
-function namesToExpire(scenario: Scenario): Set<string> {
+// request にあった名前 ∪ setAll で書いた名前のうち、ラベルが一致するもの
+function cookieNames(scenario: Scenario, label: CookieSpec["label"]) {
   const names = new Set<string>();
   for (const c of scenario.requestCookies) {
-    if (c.label === "auth") names.add(c.name);
+    if (c.label === label) names.add(c.name);
   }
-  for (const call of scenario.setAllCalls) {
-    for (const w of call) {
-      if (w.cookie.label === "auth") names.add(w.cookie.name);
-    }
+  for (const w of scenario.setAllCalls.flat()) {
+    if (w.cookie.label === label) names.add(w.cookie.name);
   }
   return names;
 }
+
+// 失効させるべき名前: request にあった auth の名前 ∪ setAll で書いた auth の名前
+const namesToExpire = (scenario: Scenario) => cookieNames(scenario, "auth");
 
 function expectedCookies(
   scenario: Scenario,
@@ -354,10 +359,6 @@ function expectPassThrough(res: NextResponse, scenario: Scenario) {
 // プロパティ
 // ---------------------------------------------------------------------------
 
-// 失効の順序の誤りが見えるのは、setAll が request にある認証 cookie に最後に生きた値を
-// 書いた入力（500 件中の最小は 12）だけなので、既定の 100 では見逃しうる。
-const PROPERTY_RUNS = 500;
-
 describe("middleware のプロパティ", () => {
   it("M-1 fail open: 判定不能（transient を resolve、または throw）なら、保護ルートでも redirect しない", async () => {
     await fc.assert(
@@ -370,7 +371,6 @@ describe("middleware のプロパティ", () => {
           expectPassThrough(res, scenario);
         },
       ),
-      { numRuns: PROPERTY_RUNS },
     );
   });
 
@@ -385,7 +385,6 @@ describe("middleware のプロパティ", () => {
           expectPassThrough(res, scenario);
         },
       ),
-      { numRuns: PROPERTY_RUNS },
     );
   });
 
@@ -403,9 +402,14 @@ describe("middleware のプロパティ", () => {
           for (const name of namesToExpire(scenario)) {
             expect(actual.get(name), name).toEqual({ value: "", maxAge: 0 });
           }
+          // setAll が headers を渡したときは、redirect のレスポンスにも引き継ぐ
+          if (scenario.setAllCalls.length > 0) {
+            expect(res.headers.get("Cache-Control")).toBe(
+              CACHE_HEADERS["Cache-Control"],
+            );
+          }
         },
       ),
-      { numRuns: PROPERTY_RUNS },
     );
   });
 
@@ -419,21 +423,12 @@ describe("middleware のプロパティ", () => {
           const { res } = await run(path.path, scenario, result);
           const actual = actualCookies(res);
           const written = lastWrites(scenario);
-          const otherNames = new Set<string>();
-          for (const c of scenario.requestCookies) {
-            if (c.label === "other") otherNames.add(c.name);
-          }
-          for (const call of scenario.setAllCalls) {
-            for (const w of call) {
-              if (w.cookie.label === "other") otherNames.add(w.cookie.name);
-            }
-          }
+          const otherNames = cookieNames(scenario, "other");
           for (const name of otherNames) {
             expect(actual.get(name), name).toEqual(written.get(name));
           }
         },
       ),
-      { numRuns: PROPERTY_RUNS },
     );
   });
 
@@ -448,7 +443,6 @@ describe("middleware のプロパティ", () => {
           expectPassThrough(res, scenario);
         },
       ),
-      { numRuns: PROPERTY_RUNS },
     );
   });
 
@@ -466,7 +460,6 @@ describe("middleware のプロパティ", () => {
           expect(res.cookies.getAll()).toEqual([]);
         },
       ),
-      { numRuns: PROPERTY_RUNS },
     );
   });
 });
@@ -474,7 +467,6 @@ describe("middleware のプロパティ", () => {
 // ---------------------------------------------------------------------------
 // 分布確認（proposal.md の分布確認表）。分類は生成器が付けたラベル・種類・
 // status で判定し、実装の出力や判定関数では判定しない。
-// 件数は seed を変えた 30 回実行の最小（500 件中）を各行に記す。
 // seed 1〜30 の 30 回実行の最小件数（500 件中）:
 //   M-1: retryable 110、discarded 107、throw 232、request の認証 cookie が未書き込み 318
 //   M-2: definitive 150、transient 150
@@ -487,17 +479,8 @@ describe("middleware のプロパティ", () => {
 //   M-6: 除外パス 6 種は各 61 以上
 // ---------------------------------------------------------------------------
 
-const SEED = 322;
-const NUM_RUNS = 500;
-
 function sample<T>(arb: fc.Arbitrary<T>): Promise<T[]> {
-  return fc.sample(arb, { numRuns: NUM_RUNS, seed: SEED });
-}
-
-function expectAllPositive(counts: Record<string, number>) {
-  for (const [name, count] of Object.entries(counts)) {
-    expect(count, name).toBeGreaterThan(0);
-  }
+  return sampleWithSeed(arb);
 }
 
 function count<T>(items: T[], test: (item: T) => boolean): number {

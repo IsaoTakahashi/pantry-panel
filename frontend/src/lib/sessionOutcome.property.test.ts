@@ -5,6 +5,10 @@ import {
   errorArbs,
   type LabeledError,
 } from "@/test-utils/authErrorArbitraries";
+import {
+  expectAllPositive,
+  sampleWithSeed,
+} from "@/test-utils/pbtDistribution";
 import { classifySessionResult } from "./sessionOutcome";
 
 // classify-session-pbt: classifySessionResult のプロパティベーステスト。
@@ -29,7 +33,9 @@ describe("classifySessionResult のプロパティ", () => {
         const outcome = classifySessionResult(hasSession, error.value);
         expect(OUTCOMES).toContain(outcome);
       }),
-      // 文字列にできない値（hasSession=false）は 100 件では出ないことがあるため増やす
+      // 文字列にできない値（Symbol・null プロトタイプ）で hasSession=false の入力は、
+      // 500 件中の最小が 9 で、既定の 100 試行だと約 16% で 0 件になり、ミューテーション 11
+      // （ログのテンプレートリテラル）を見逃すため、1000 試行にする。
       { numRuns: 1000 },
     );
   });
@@ -82,7 +88,6 @@ describe("classifySessionResult のプロパティ", () => {
 // ---------------------------------------------------------------------------
 // 分布確認（proposal.md の分布確認表）。分類は生成器が付けたラベル・種類・
 // status で判定し、実装の出力や判定関数では判定しない。
-// 件数は seed を変えた 30 回実行の最小（500 件中）を各行に記す。
 // seed 1〜30 の 30 回実行の最小件数（500 件中）:
 //   P-1: ラベル×hasSession の 10 通りは 28 以上、文字列にできない値（hasSession=false）9
 //   P-2: transient 64、definitive 139、foreignAuth 72、none 72
@@ -92,9 +97,6 @@ describe("classifySessionResult のプロパティ", () => {
 //        symbol 38、nullProto 37、array 17、primitive 13、AuthApiError 以外の 500 は 25
 //   P-6: 2 つの名前 220 と 234
 // ---------------------------------------------------------------------------
-
-const SEED = 322;
-const NUM_RUNS = 500;
 
 type Counter = (error: LabeledError) => boolean;
 
@@ -110,24 +112,15 @@ function countBy(
   );
 }
 
-function expectAllPositive(counts: Record<string, number>) {
-  for (const [name, count] of Object.entries(counts)) {
-    expect(count, name).toBeGreaterThan(0);
-  }
-}
-
 async function sampleErrors(
   arb: fc.Arbitrary<LabeledError>,
 ): Promise<LabeledError[]> {
-  return fc.sample(arb, { numRuns: NUM_RUNS, seed: SEED });
+  return sampleWithSeed(arb);
 }
 
 describe("classifySessionResult の生成器の分布", () => {
   it("P-1: ラベルごと、hasSession の true / false、文字列にできない値", async () => {
-    const samples = await fc.sample(fc.tuple(fc.boolean(), anyErrorArb), {
-      numRuns: NUM_RUNS,
-      seed: SEED,
-    });
+    const samples = await sampleWithSeed(fc.tuple(fc.boolean(), anyErrorArb));
     const counts: Record<string, number> = {};
     for (const label of [
       "none",

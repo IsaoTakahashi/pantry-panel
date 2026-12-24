@@ -123,32 +123,28 @@ const apiErrorArb: fc.Arbitrary<LabeledError> = fc
 // 固定の一覧。transient の 2 つの名前は含めない。
 const CUSTOM_NAMES = ["AuthCustomError", "AuthFooError", "SomethingElse"];
 
-function subclass(
-  status: number | null,
-  value: unknown,
-): fc.Arbitrary<LabeledError> {
-  return fc.constant({
-    label: "definitive",
-    kind: "authSubclass",
-    status,
-    value,
-  });
-}
-
+// AuthApiError 以外の auth-js のクラス。status は auth-js の実装が渡す値。
 const authSubclassArb: fc.Arbitrary<LabeledError> = fc
-  .tuple(messageArb, fc.constantFrom(400, 422), fc.constantFrom("a", "b"))
-  .chain(([message, weakStatus]) =>
-    fc.oneof(
-      subclass(null, new AuthInvalidJwtError(message)),
-      subclass(null, new AuthSessionMissingError()),
-      subclass(500, new AuthInvalidTokenResponseError()),
-      subclass(null, new AuthInvalidCredentialsError(message)),
-      subclass(500, new AuthImplicitGrantRedirectError(message)),
-      subclass(500, new AuthPKCEGrantCodeExchangeError(message)),
-      subclass(null, new AuthPKCECodeVerifierMissingError()),
-      subclass(weakStatus, new AuthWeakPasswordError(message, weakStatus, [])),
-    ),
-  );
+  .tuple(messageArb, fc.constantFrom(400, 422), fc.nat(7))
+  .map(([message, weakStatus, index]) => {
+    const makers: [number, () => unknown][] = [
+      [400, () => new AuthInvalidJwtError(message)],
+      [400, () => new AuthSessionMissingError()],
+      [500, () => new AuthInvalidTokenResponseError()],
+      [400, () => new AuthInvalidCredentialsError(message)],
+      [500, () => new AuthImplicitGrantRedirectError(message)],
+      [500, () => new AuthPKCEGrantCodeExchangeError(message)],
+      [400, () => new AuthPKCECodeVerifierMissingError()],
+      [weakStatus, () => new AuthWeakPasswordError(message, weakStatus, [])],
+    ];
+    const [status, make] = makers[index];
+    return {
+      label: "definitive" as const,
+      kind: "authSubclass" as const,
+      status,
+      value: make(),
+    };
+  });
 
 const authErrorArb: fc.Arbitrary<LabeledError> = fc
   .tuple(messageArb, fc.constantFrom(undefined, 400, 500, 503))

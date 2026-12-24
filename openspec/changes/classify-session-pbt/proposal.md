@@ -256,7 +256,7 @@ P-2〜P-5 と P-3 で、Issue の「unauthenticated になるのは確定的な�
 
 1〜3・5〜7 で middleware 側の `it` が落ちるのは、M の生成器が P と同じエラーの生成器を使うため。10・11 は middleware 側の `it` も副次的に落ちうる（10 は M-1 の `AuthRefreshDiscardedError`・M-3 の 5xx、11 は M-3 の `Symbol`。11 は分類の中の例外が middleware の `catch` で `undetermined` になる）。どちらの欄にも挙げない。
 
-**実行時間:** 分類のプロパティは純粋な関数の呼び出しで、既定の 100 試行。middleware は 1 試行で `NextRequest` を 1 つ作って `middleware` を 1 回呼ぶだけで、モジュールの import は 1 回にする。分布確認の `fc.sample` は 500 件。2 ファイルとも数秒以内に収まる見込み（tasks.md 4.2）。失敗した場合は、fast-check が出力する seed と縮小済みの反例を例ベースのテストとして `middleware.test.ts` に固定する。
+**実行時間:** 分類のプロパティは純粋な関数の呼び出しで、既定の 100 試行（P-1 だけ 1000 試行。文字列にできない値で `hasSession` が false の入力は 500 件中の最小が 9 で、100 試行だと約 16% で 0 件になり、ミューテーション 11 を見逃すため）。middleware のプロパティも既定の 100 試行（ミューテーション 11 と 13 を 30 回ずつ実行して 30/30 検出）。middleware は 1 試行で `NextRequest` を 1 つ作って `middleware` を 1 回呼ぶだけで、モジュールの import は 1 回にする。分布確認の `fc.sample` は 500 件。2 ファイルとも数秒以内に収まる見込み（tasks.md 4.2）。失敗した場合は、fast-check が出力する seed と縮小済みの反例を例ベースのテストとして `middleware.test.ts` に固定する。
 
 ---
 
