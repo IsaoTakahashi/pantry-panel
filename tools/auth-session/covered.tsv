@@ -15,5 +15,6 @@ frontend/src/lib/authCookie.ts	453c87a54b82f8b5ae5f3d0ff6137b27fb1d2ba8
 frontend/src/lib/authRedirects.ts	2f3159eb8aec5bf4bcf10b3338abdc23667fe6c6
 frontend/src/lib/jwtClaims.ts	e5a10f71aabc86e6d7f501078d9431f5c73455ed
 frontend/src/lib/sessionCookie.ts	265a40a47120e77c169f30b2e6c49441d535fb3a
+frontend/src/lib/sessionOutcome.ts	c1e0586d531a0dc1d3edbb96ff1cbf5f4bdb7e23
 frontend/src/lib/supabaseClient.ts	5ba45116156febc9f4c7667ae8c2e228624af76a
-frontend/src/middleware.ts	c44f7d3d963169581d9c10bbd2a2926cd2db93f4
+frontend/src/middleware.ts	8021fbd871f9e77d847491a428ca7e5313b4dc7c

@@ -354,6 +354,10 @@ function expectPassThrough(res: NextResponse, scenario: Scenario) {
 // プロパティ
 // ---------------------------------------------------------------------------
 
+// 失効の順序の誤りが見えるのは、setAll が request にある認証 cookie に最後に生きた値を
+// 書いた入力（500 件中の最小は 12）だけなので、既定の 100 では見逃しうる。
+const PROPERTY_RUNS = 500;
+
 describe("middleware のプロパティ", () => {
   it("M-1 fail open: 判定不能（transient を resolve、または throw）なら、保護ルートでも redirect しない", async () => {
     await fc.assert(
@@ -366,6 +370,7 @@ describe("middleware のプロパティ", () => {
           expectPassThrough(res, scenario);
         },
       ),
+      { numRuns: PROPERTY_RUNS },
     );
   });
 
@@ -380,6 +385,7 @@ describe("middleware のプロパティ", () => {
           expectPassThrough(res, scenario);
         },
       ),
+      { numRuns: PROPERTY_RUNS },
     );
   });
 
@@ -399,6 +405,7 @@ describe("middleware のプロパティ", () => {
           }
         },
       ),
+      { numRuns: PROPERTY_RUNS },
     );
   });
 
@@ -426,6 +433,7 @@ describe("middleware のプロパティ", () => {
           }
         },
       ),
+      { numRuns: PROPERTY_RUNS },
     );
   });
 
@@ -440,6 +448,7 @@ describe("middleware のプロパティ", () => {
           expectPassThrough(res, scenario);
         },
       ),
+      { numRuns: PROPERTY_RUNS },
     );
   });
 
@@ -457,6 +466,7 @@ describe("middleware のプロパティ", () => {
           expect(res.cookies.getAll()).toEqual([]);
         },
       ),
+      { numRuns: PROPERTY_RUNS },
     );
   });
 });
@@ -465,6 +475,16 @@ describe("middleware のプロパティ", () => {
 // 分布確認（proposal.md の分布確認表）。分類は生成器が付けたラベル・種類・
 // status で判定し、実装の出力や判定関数では判定しない。
 // 件数は seed を変えた 30 回実行の最小（500 件中）を各行に記す。
+// seed 1〜30 の 30 回実行の最小件数（500 件中）:
+//   M-1: retryable 110、discarded 107、throw 232、request の認証 cookie が未書き込み 318
+//   M-2: definitive 150、transient 150
+//   M-3: パスの種類 45 以上、エラー null 110・undefined 107・AuthApiError 49（うち 429 は 12）・
+//        それ以外の definitive 168、チャンク 128、ref 2 種 130、
+//        生きた値の書き込み（request にある auth 名 12、ない auth 名 111）
+//   M-4: 消してはいけない cookie は各テンプレート 61 以上、setAll で書いた other 96、
+//        2 回の呼び出しで別の値 5
+//   M-5: 紛らわしいパス 6 種は各 24 以上
+//   M-6: 除外パス 6 種は各 61 以上
 // ---------------------------------------------------------------------------
 
 const SEED = 322;

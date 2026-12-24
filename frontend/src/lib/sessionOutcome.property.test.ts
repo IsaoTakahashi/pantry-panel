@@ -29,6 +29,8 @@ describe("classifySessionResult のプロパティ", () => {
         const outcome = classifySessionResult(hasSession, error.value);
         expect(OUTCOMES).toContain(outcome);
       }),
+      // 文字列にできない値（hasSession=false）は 100 件では出ないことがあるため増やす
+      { numRuns: 1000 },
     );
   });
 
@@ -81,6 +83,14 @@ describe("classifySessionResult のプロパティ", () => {
 // 分布確認（proposal.md の分布確認表）。分類は生成器が付けたラベル・種類・
 // status で判定し、実装の出力や判定関数では判定しない。
 // 件数は seed を変えた 30 回実行の最小（500 件中）を各行に記す。
+// seed 1〜30 の 30 回実行の最小件数（500 件中）:
+//   P-1: ラベル×hasSession の 10 通りは 28 以上、文字列にできない値（hasSession=false）9
+//   P-2: transient 64、definitive 139、foreignAuth 72、none 72
+//   P-3: retryable 220、discarded 234、status 0 は 5、409 は 234
+//   P-4: null 220、undefined 234
+//   P-5: 429 は 25、5xx 24、4xx(429 以外) 45、包んだ一時的エラー 11 と 13、
+//        symbol 38、nullProto 37、array 17、primitive 13、AuthApiError 以外の 500 は 25
+//   P-6: 2 つの名前 220 と 234
 // ---------------------------------------------------------------------------
 
 const SEED = 322;

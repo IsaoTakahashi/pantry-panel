@@ -109,7 +109,8 @@ const codeArb = fc.option(messageArb, { nil: undefined });
 const apiErrorArb: fc.Arbitrary<LabeledError> = fc
   .tuple(
     messageArb,
-    fc.constantFrom(400, 401, 403, 404, 422, 429, 500, 502, 503),
+    // 429 を 3 回入れて、分布確認で件数が足りるようにする
+    fc.constantFrom(400, 401, 403, 404, 422, 429, 429, 429, 500, 502, 503),
     codeArb,
   )
   .map(([message, status, code]) => ({
@@ -218,18 +219,24 @@ const plainObjectArb = fc.dictionary(
 );
 
 const nonErrorValueArb: fc.Arbitrary<LabeledError> = fc.oneof(
-  fc.constant<LabeledError>({
-    label: "definitive",
-    kind: "symbol",
-    status: null,
-    value: Symbol("auth error"),
-  }),
-  plainObjectArb.map((fields) => ({
-    label: "definitive" as const,
-    kind: "nullProto" as const,
-    status: null,
-    value: Object.assign(Object.create(null), fields),
-  })),
+  {
+    arbitrary: fc.constant<LabeledError>({
+      label: "definitive",
+      kind: "symbol",
+      status: null,
+      value: Symbol("auth error"),
+    }),
+    weight: 2,
+  },
+  {
+    arbitrary: plainObjectArb.map((fields) => ({
+      label: "definitive" as const,
+      kind: "nullProto" as const,
+      status: null,
+      value: Object.assign(Object.create(null), fields),
+    })),
+    weight: 2,
+  },
   fc.array(fc.oneof(messageArb, fc.integer()), { maxLength: 3 }).map((v) => ({
     label: "definitive" as const,
     kind: "array" as const,
@@ -258,14 +265,16 @@ const nonErrorValueArb: fc.Arbitrary<LabeledError> = fc.oneof(
   })),
 );
 
+// Symbol・null プロトタイプ（文字列にできない値）の分布確認の件数を確保するため、
+// Error でない値と AuthApiError の重みを大きくする。
 const definitiveErrorArb: fc.Arbitrary<LabeledError> = fc.oneof(
-  apiErrorArb,
+  { arbitrary: apiErrorArb, weight: 3 },
   authSubclassArb,
   authErrorArb,
   customAuthErrorArb,
   unknownErrorArb,
   plainErrorArb,
-  nonErrorValueArb,
+  { arbitrary: nonErrorValueArb, weight: 4 },
 );
 
 // 別のコピーの auth-js が作ったエラー。instanceof は偽、印（__isAuthError）と
@@ -368,7 +377,7 @@ export const errorArbs = {
 export const anyErrorArb: fc.Arbitrary<LabeledError> = fc.oneof(
   noneErrorArb,
   transientErrorArb,
-  definitiveErrorArb,
+  { arbitrary: definitiveErrorArb, weight: 2 },
   foreignAuthErrorArb,
   lookalikeErrorArb,
 );
