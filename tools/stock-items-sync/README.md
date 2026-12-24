@@ -38,7 +38,7 @@ tools/tla/check.sh --rehash tools/stock-items-sync   # 実装と照合し直し�
 
 fail の 3 設定は `OverwriteNewer = FALSE` にして、#415 の経路で先に破れないようにした。上限も、それぞれの理由で破れる最小にした（`expect.tsv` の fail は破れる性質を 1 つだけ書く規則で、TLC は最初の破れで止まる）。
 
-状態数と時間（手元の 10 コア）は、`Current` が 69,819（1 秒、反例で停止）、`CurrentNoOverwrite` が 176,868（3 秒）、`Incident338` が 26、`Incident389` が 99、`PerPathGuard` が 6,527。CI の設定より上限を広げた `CurrentNoOverwrite`（他端末 2 / 変更 1 / 切り替え 1 など）も手元で pass した（下の「pass が自明でないこと」）。
+状態数と時間（手元の 10 コア）は、`Current` が 69,819（1 秒、反例で停止）、`CurrentNoOverwrite` が 176,868（3 秒）、`Incident338` が 26、`Incident389` が 99、`PerPathGuard` が 6,527。CI の設定より上限を広げた `CurrentNoOverwrite` も手元で pass した：他端末 2 / 変更 1 / 切り替え 1 で 3,002,864 状態（17 秒）、1 / 2 / 1 で 6,099,005 状態（41 秒）、1 / 1 / 2 で 44,409,234 状態（6 分）。CI では時間のかかるこれらを回さない。
 
 ## action と実装の対応
 
@@ -144,4 +144,5 @@ w1 = 自分の保存（mut）, w2 = 他の端末の書き込み（同じ商品�
 
 - 一時的な不変条件・action の性質が破れる（到達する）ことを確かめたもの：`applyLocal` のあとの取り直し（種類 `local` の取得がある）、切り替えの 3 通りの結果（`ToggleOk`、`ToggleFailUncommitted`、`ToggleFailCommitted`。応答が失われた切り替えの書き戻しが自分の書き込みを画面から消す手順も含む）、連番による破棄（読んだ取得を `Dropped` で捨てる `Respond`。捨てた応答の中身が画面と違う手順も含む）
 - モデルを壊すと破れること：`applyLocal` が取り直さないようにすると `SettledShowsLatest` が破れる。連番による破棄を無くすと破れる（VIEW を外して検査。VIEW は破棄を前提にするので、付けたままだと破れない）
-- VIEW を外しても `CurrentNoOverwrite` は pass し（約 214 万状態）、`Current` は fail する
+- VIEW を外しても `CurrentNoOverwrite` は pass し（2,138,335 状態）、`Current` は fail する。VIEW を外した `CurrentNoOverwrite` で、VIEW の前提「`pending` ⇔ 生きている取得がある」を不変条件として検査し、成り立つことを確かめた
+- 連番による破棄の規則（`Dropped`）を変えるときは `View` も合わせて見直す。VIEW は破棄を前提にするので、破棄を無くしても VIEW を付けたままでは破れない
