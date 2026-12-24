@@ -64,4 +64,4 @@ DeleteUnlessWantToBuy(ctx context.Context, id, groupID uuid.UUID) error
 ## Risks / Trade-offs
 
 - [409 の意味が少し広がる] 読み直しまでのあいだに状態が変わると、want to buy でない商品にも 409 を返しうる → frontend の表示は同じで、データは消えない。モデルで 500 にならないことを確かめる
-- [並行テストの不安定さ] 行ロックを使う再現テストは、goroutine が待ちに入ったことを確実に知る手段が無い → `pg_stat_activity` の `wait_event_type = 'Lock'` を待つか、待ちに入らなくても結果が同じ（UPDATE が先にコミットされて 409）になる組み立てにする。テスト設計で決める
+- [並行テストの不安定さ] 行ロックを使う再現テストでは、相手のトランザクションの pid が `pg_blocking_pids` に現れるまで待ってからコミットする。`time.Sleep` に頼らないので不安定にならない（e2e-design.md の B-5、B-6）
