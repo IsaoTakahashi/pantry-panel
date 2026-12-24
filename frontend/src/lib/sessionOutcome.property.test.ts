@@ -13,7 +13,7 @@ import { classifySessionResult } from "./sessionOutcome";
 
 // classify-session-pbt: classifySessionResult のプロパティベーステスト。
 // 例ベースのテストは middleware.test.ts に残す。
-// テスト設計は openspec/changes/classify-session-pbt/proposal.md の S-1〜S-4
+// テスト設計は openspec/changes/archive/2026-12-24-classify-session-pbt/proposal.md の S-1〜S-4
 // （P-1〜P-6。1 つの観点に 1 つの it と 1 つの fc.assert）。
 //
 // 期待値はエラーの生成器が付けるラベルだけから求める（auth-js の判定関数や

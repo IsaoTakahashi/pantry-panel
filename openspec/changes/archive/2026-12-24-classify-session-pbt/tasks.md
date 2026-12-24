@@ -16,4 +16,4 @@
 
 - [x] 4.1 `sessionOutcome.ts` / `middleware.ts` を一時的に壊して（proposal.md のミューテーション表の全種類を 1 つずつ）、表どおりに該当する `it` が failed になる／通ることを確認し、元に戻す（変更はコミットしない）。PR に結果を記載する
 - [x] 4.2 追加したテストファイルの実行時間が数秒以内であることを確認する
-- [ ] 4.3 `npx biome check`・`npx tsc --noEmit`・`npm test` がローカルで通り、push 後に `gh pr checks --watch` で CI（Formal を含む）が通ることを確認する
+- [x] 4.3 `npx biome check`・`npx tsc --noEmit`・`npm test` がローカルで通り、push 後に `gh pr checks --watch` で CI（Formal を含む）が通ることを確認する

@@ -14,7 +14,7 @@ import {
 
 // classify-session-pbt: middleware 全体のプロパティベーステスト（M-1〜M-6）。
 // 例ベースのテストは middleware.test.ts に残す。
-// テスト設計は openspec/changes/classify-session-pbt/proposal.md の S-1・S-2・S-5・S-6。
+// テスト設計は openspec/changes/archive/2026-12-24-classify-session-pbt/proposal.md の S-1・S-2・S-5・S-6。
 //
 // getClaims の結果は「期待する判定」ごとに別の生成器で作る（判定の期待値を
 // 実装から求めない）。期待する Set-Cookie も、パス・cookie のラベルと
