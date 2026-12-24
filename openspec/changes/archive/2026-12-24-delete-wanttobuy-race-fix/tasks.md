@@ -24,6 +24,6 @@
 
 ## 5. 仕上げ
 
-- [ ] 5.1 コードレビューのサブエージェントで差分全体を見る
-- [ ] 5.2 PR を作り、backend・e2e・formal の CI が通ることを確かめる
-- [ ] 5.3 `openspec validate` を通し、ブランチ上で archive する
+- [x] 5.1 コードレビューのサブエージェントで差分全体を見る
+- [x] 5.2 PR を作り、backend・e2e・formal の CI が通ることを確かめる
+- [x] 5.3 `openspec validate` を通し、ブランチ上で archive する

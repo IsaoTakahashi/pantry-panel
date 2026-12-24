@@ -2,7 +2,9 @@
 
 ## Purpose
 TBD - created by archiving change phase1-stock-items-crud. Update Purpose after archive.
+
 ## Requirements
+
 ### Requirement: List stock items
 The system SHALL return all stock items ordered by sorted_at descending via `GET /api/stock-items`, including `sourceUrl` in each item.
 
@@ -90,7 +92,7 @@ The system SHALL partially update a stock item via `PATCH /api/stock-items/:id`,
 - **THEN** the API returns 409 Conflict with an error message
 
 ### Requirement: Delete stock item
-The system SHALL delete a stock item via `DELETE /api/stock-items/:id`.
+The system SHALL delete a stock item via `DELETE /api/stock-items/:id`. The check that the item is not in the shopping list and the deletion SHALL happen in one SQL statement, so that a concurrent request cannot change `want_to_buy` between them. A delete SHALL NOT return 500 only because another request changed or deleted the item concurrently.
 
 #### Scenario: Successful deletion
 - **WHEN** a delete request is sent for an existing item with wantToBuy=false
@@ -104,6 +106,20 @@ The system SHALL delete a stock item via `DELETE /api/stock-items/:id`.
 #### Scenario: Item not found
 - **WHEN** a delete request is sent for a non-existent item ID
 - **THEN** the API returns 404 Not Found
+
+#### Scenario: Item marked want to buy after the request started
+- **WHEN** another request sets wantToBuy=true on the item and commits before the delete statement runs
+- **THEN** the item is not deleted
+- **AND** the API returns 409 Conflict
+
+#### Scenario: Concurrent deletes of the same item
+- **WHEN** two delete requests for the same item with wantToBuy=false run concurrently
+- **THEN** one returns 204 No Content and the other returns 404 Not Found
+- **AND** neither returns 500
+
+#### Scenario: Item changed between the delete and the re-read
+- **WHEN** the delete statement removes no row and, before the re-read, another request sets wantToBuy=false on the item
+- **THEN** the item is not deleted and the API returns 409 Conflict (not 500)
 
 ### Requirement: JSON response format
 The system SHALL return JSON responses with camelCase keys, including `sourceUrl`.
@@ -131,4 +147,3 @@ The system SHALL provide `POST /api/extract-from-url` as an extension to the sto
 #### Scenario: Route is registered
 - **WHEN** the backend starts
 - **THEN** `POST /api/extract-from-url` is registered and returns a non-404 response for valid requests
-
