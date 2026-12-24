@@ -8,6 +8,8 @@ type ItemCardProps = {
   onToggleWantToBuy: (item: StockItem) => void;
   onDelete: (item: StockItem) => void;
   onImageEdit: (item: StockItem) => void;
+  // 「買いたい」の PATCH の応答を待っている間は true。トグルと削除を無効にする。
+  isTogglingWantToBuy?: boolean;
 };
 
 export default function ItemCard({
@@ -16,6 +18,7 @@ export default function ItemCard({
   onToggleWantToBuy,
   onDelete,
   onImageEdit,
+  isTogglingWantToBuy = false,
 }: ItemCardProps) {
   return (
     <article
@@ -66,6 +69,7 @@ export default function ItemCard({
         type="button"
         aria-label="want to buy"
         aria-pressed={item.wantToBuy}
+        disabled={isTogglingWantToBuy}
         onClick={() => onToggleWantToBuy(item)}
         className={
           item.wantToBuy
@@ -78,7 +82,7 @@ export default function ItemCard({
       <button
         type="button"
         aria-label="削除"
-        disabled={item.wantToBuy}
+        disabled={item.wantToBuy || isTogglingWantToBuy}
         className="w-9 h-9 rounded-xl bg-red-50 hover:bg-red-100 p-0 text-red-300 inline-flex items-center justify-center disabled:bg-slate-100 disabled:text-slate-200 disabled:cursor-not-allowed"
         onClick={() => onDelete(item)}
       >

@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -958,5 +958,131 @@ describe("StockItemsClient: 変更の失敗は一覧を残したまま帯で知�
       expect(screen.queryByRole("alert")).not.toBeInTheDocument(),
     );
     expectListStillVisible();
+  });
+});
+
+// Issue #408: 「買いたい」の PATCH の保留中は、その商品のトグルと削除を無効にする。
+// 他の商品は影響を受けない。DELETE が PATCH より先に届いて 409 になるのを防ぐ。
+describe("StockItemsClient: 買いたいの切り替えの保留中は、その商品のボタンを無効にする", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.resetAllMocks();
+  });
+
+  function deferred<T>() {
+    let resolve!: (value: T) => void;
+    let reject!: (reason?: unknown) => void;
+    const promise = new Promise<T>((res, rej) => {
+      resolve = res;
+      reject = rej;
+    });
+    return { promise, resolve, reject };
+  }
+
+  // 醤油（wantToBuy=false）と味噌（wantToBuy=true）。味噌のトグルを押して保留させる。
+  async function renderAndToggleMiso({ simple }: { simple: boolean }) {
+    const { fetchStockItems, updateStockItem } = await import("@/lib/api");
+    vi.mocked(fetchStockItems).mockResolvedValue(mockItems);
+    const pending = deferred<(typeof mockItems)[number]>();
+    vi.mocked(updateStockItem).mockReturnValue(pending.promise);
+    const user = userEvent.setup();
+    render(<StockItemsClient initialItems={null} renderedAt={Date.now()} />);
+    await screen.findByText("醤油");
+    if (simple) {
+      await user.click(screen.getByRole("switch", { name: "表示モード" }));
+    }
+    const misoToggle = () =>
+      within(screen.getByRole("article", { name: "味噌" })).getByRole(
+        "button",
+        { name: "want to buy" },
+      );
+    await user.click(misoToggle());
+    await waitFor(() => expect(updateStockItem).toHaveBeenCalledTimes(1));
+    return { user, pending, misoToggle, updateStockItem };
+  }
+
+  const shoyuButton = (name: string) =>
+    within(screen.getByRole("article", { name: "醤油" })).getByRole("button", {
+      name,
+    });
+  const misoButton = (name: string) =>
+    within(screen.getByRole("article", { name: "味噌" })).getByRole("button", {
+      name,
+    });
+
+  it("保留中は味噌のトグルと削除だけが無効で、完了（成功）後は確定した値に従って戻る", async () => {
+    const { pending, misoToggle } = await renderAndToggleMiso({
+      simple: false,
+    });
+
+    expect(misoToggle()).toHaveAttribute("aria-pressed", "false");
+    expect(misoToggle()).toBeDisabled();
+    expect(misoButton("削除")).toBeDisabled();
+    expect(shoyuButton("want to buy")).toBeEnabled();
+    expect(shoyuButton("削除")).toBeEnabled();
+
+    await act(async () => {
+      pending.resolve({ ...mockItems[1], wantToBuy: false });
+    });
+
+    await waitFor(() => expect(misoToggle()).toBeEnabled());
+    expect(misoToggle()).toHaveAttribute("aria-pressed", "false");
+    expect(misoButton("削除")).toBeEnabled();
+  });
+
+  it("失敗すると、トグルは有効に戻り、aria-pressed は元の値で、削除は無効のまま", async () => {
+    const { pending, misoToggle } = await renderAndToggleMiso({
+      simple: false,
+    });
+
+    await act(async () => {
+      pending.reject(new Error("HTTP 500"));
+    });
+
+    await waitFor(() => expect(misoToggle()).toBeEnabled());
+    expect(misoToggle()).toHaveAttribute("aria-pressed", "true");
+    expect(misoButton("削除")).toBeDisabled();
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "買いたいの切り替えに失敗しました",
+    );
+  });
+
+  it("シンプル表示でも、保留中は味噌のトグルだけが無効で、完了後に戻る", async () => {
+    const { pending, misoToggle } = await renderAndToggleMiso({ simple: true });
+
+    expect(misoToggle()).toHaveAttribute("aria-pressed", "false");
+    expect(misoToggle()).toBeDisabled();
+    expect(shoyuButton("want to buy")).toBeEnabled();
+
+    await act(async () => {
+      pending.resolve({ ...mockItems[1], wantToBuy: false });
+    });
+    await waitFor(() => expect(misoToggle()).toBeEnabled());
+  });
+
+  it("「買いたい」を外した直後の削除は、保留中は確認ダイアログが開かず、完了後は削除できる", async () => {
+    const { deleteStockItem } = await import("@/lib/api");
+    vi.mocked(deleteStockItem).mockResolvedValue(undefined);
+    const { user, pending } = await renderAndToggleMiso({ simple: false });
+
+    await user.click(misoButton("削除"));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(deleteStockItem).not.toHaveBeenCalled();
+
+    await act(async () => {
+      pending.resolve({ ...mockItems[1], wantToBuy: false });
+    });
+    await waitFor(() => expect(misoButton("削除")).toBeEnabled());
+
+    await user.click(misoButton("削除"));
+    await user.click(await screen.findByRole("button", { name: "確認" }));
+
+    await waitFor(() => expect(deleteStockItem).toHaveBeenCalledTimes(1));
+    expect(deleteStockItem).toHaveBeenCalledWith("2", "test-token", "group-1");
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("article", { name: "味噌" }),
+      ).not.toBeInTheDocument(),
+    );
   });
 });

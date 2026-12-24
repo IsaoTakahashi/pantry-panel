@@ -8,6 +8,8 @@ type ItemCardProps = {
   onToggleWantToBuy: (item: StockItem) => void;
   onDelete: (item: StockItem) => void;
   onImageEdit: (item: StockItem) => void;
+  // 「買いたい」の PATCH の応答を待っている間は true。トグルと削除を無効にする。
+  isTogglingWantToBuy?: boolean;
 };
 
 export default function ItemCardSimple({
@@ -17,6 +19,7 @@ export default function ItemCardSimple({
   // biome-ignore lint/correctness/noUnusedFunctionParameters: シンプル表示では削除機能を提供しないため、onDelete は使用しないが props として受け取る設計（design.md 参照）
   onDelete,
   onImageEdit,
+  isTogglingWantToBuy = false,
 }: ItemCardProps) {
   return (
     <article
@@ -58,6 +61,7 @@ export default function ItemCardSimple({
         type="button"
         aria-label="want to buy"
         aria-pressed={item.wantToBuy}
+        disabled={isTogglingWantToBuy}
         onClick={() => onToggleWantToBuy(item)}
         className={
           item.wantToBuy

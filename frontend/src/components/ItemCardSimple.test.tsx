@@ -159,3 +159,47 @@ describe("ItemCardSimple", () => {
     expect(onImageEdit).toHaveBeenCalledWith(baseItem);
   });
 });
+
+// Issue #408: 「買いたい」の PATCH の保留中は、トグルを無効にする。
+describe("ItemCardSimple: 買いたいの切り替えの保留中", () => {
+  function renderCard(wantToBuy: boolean, isTogglingWantToBuy?: boolean) {
+    const handlers = {
+      onEdit: vi.fn(),
+      onToggleWantToBuy: vi.fn(),
+      onDelete: vi.fn(),
+      onImageEdit: vi.fn(),
+    };
+    render(
+      <ItemCardSimple
+        item={{ ...baseItem, wantToBuy }}
+        isTogglingWantToBuy={isTogglingWantToBuy}
+        {...handlers}
+      />,
+    );
+    return handlers;
+  }
+
+  it.each([true, false])(
+    "wantToBuy=%s で保留中は、トグルが disabled で、aria-pressed は変わらず、クリックしても何も呼ばれない",
+    async (wantToBuy) => {
+      const handlers = renderCard(wantToBuy, true);
+      const toggle = screen.getByRole("button", { name: "want to buy" });
+
+      expect(toggle).toBeDisabled();
+      expect(toggle).toHaveAttribute("aria-pressed", String(wantToBuy));
+
+      await userEvent.click(toggle);
+      expect(handlers.onToggleWantToBuy).not.toHaveBeenCalled();
+      expect(handlers.onEdit).not.toHaveBeenCalled();
+    },
+  );
+
+  it("isTogglingWantToBuy を省略すると、トグルは有効で、削除ボタンは描画されない", () => {
+    renderCard(false);
+
+    expect(screen.getByRole("button", { name: "want to buy" })).toBeEnabled();
+    expect(
+      screen.queryByRole("button", { name: "削除" }),
+    ).not.toBeInTheDocument();
+  });
+});

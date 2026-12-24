@@ -58,6 +58,9 @@ type UseStockItemsReturn = {
     sourceUrl: string | null,
   ) => Promise<void>;
   handleSave: (name: string, category: string) => Promise<void>;
+  // 「買いたい」の PATCH の応答を待っている商品の id。画面はこの商品のトグルと
+  // 削除を無効にする（Issue #408）。
+  pendingToggleIds: ReadonlySet<string>;
   handleToggleWantToBuy: (item: StockItem) => Promise<void>;
   handleDelete: (item: StockItem) => void;
   handleCancelDelete: () => void;
@@ -105,6 +108,11 @@ export function useStockItems(
   const [loading, setLoading] = useState(initialItems === null);
   const [error, setError] = useState<string | null>(null);
   const [mutationError, setMutationError] = useState<string | null>(null);
+  const [pendingToggleIds, setPendingToggleIds] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  // 同じ描画の中で 2 回呼ばれても弾くため、同期的に読める ref でも持つ。
+  const pendingToggleIdsRef = useRef<Set<string>>(new Set());
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [urlModalOpen, setUrlModalOpen] = useState(false);
   const [prefill, setPrefill] = useState<Prefill>({
@@ -519,6 +527,9 @@ export function useStockItems(
   };
 
   const handleToggleWantToBuy = async (item: StockItem): Promise<void> => {
+    if (pendingToggleIdsRef.current.has(item.id)) return;
+    pendingToggleIdsRef.current.add(item.id);
+    setPendingToggleIds((prev) => new Set(prev).add(item.id));
     setItems((prev) =>
       prev.map((i) =>
         i.id === item.id ? { ...i, wantToBuy: !item.wantToBuy } : i,
@@ -542,13 +553,20 @@ export function useStockItems(
       setMutationError("買いたいの切り替えに失敗しました");
       // 書き戻した値は、待っている間に反映された他の端末の切り替えや、サーバーでは
       // 成功していた変更より古いことがある。通し番号に乗せて取り直し、サーバーの
-      // 値で落ち着かせる（Issue #338）。
+      // 値で落ち着かせる（Issue #338）。保留は取り直しの完了を待たずに終える。
       const groupId = effectiveGroupId;
       if (!groupId) return;
       const fetchId = ++latestFetchRef.current;
       fetchStockItems(accessTokenRef.current, groupId)
         .then((data) => applyFetched(fetchId, groupId, data))
         .catch(() => {});
+    } finally {
+      pendingToggleIdsRef.current.delete(item.id);
+      setPendingToggleIds((prev) => {
+        const next = new Set(prev);
+        next.delete(item.id);
+        return next;
+      });
     }
   };
 
@@ -677,6 +695,7 @@ export function useStockItems(
     confirmDeleteItem,
     handleCreate,
     handleSave,
+    pendingToggleIds,
     handleToggleWantToBuy,
     handleDelete,
     handleCancelDelete,
