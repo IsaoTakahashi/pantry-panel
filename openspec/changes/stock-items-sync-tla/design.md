@@ -1,0 +1,71 @@
+## Context
+
+- 今のモデル（#318）：一覧と DB を版番号 1 つで表し、取得の種類（realtime / mutation / token）ごとの守り方（Guard）を比べる。トークン更新のたびに取り直す前提
+- 今のコード（`frontend/src/app/stock-items/useStockItems.ts`）
+  - 取得は 1 本の連番 `latestFetchRef`。応答は `applyFetched` で、`lastAppliedRef` より古ければ捨てる。グループが違えば捨てる
+  - 変更の成功は `applyMutation` → `applyLocal`：手元の一覧に変更を当て、連番を 1 つ進めて `lastAppliedRef` にする。進行中の取得があった（`latestFetchRef > lastAppliedRef`）ときだけ取り直す（#371、#378）
+  - 買いたいの切り替え（`handleToggleWantToBuy`）は、送信前に画面へ反映する（連番は進めない）。失敗したら元の値に書き戻し、連番に乗せて取り直す（#389）
+  - Realtime の通知（`handleRealtimeChange`、`useStockItemsRealtime.ts` の postgres_changes と SUBSCRIBED）ごとに取り直す
+  - トークン更新では取り直さない（#362。トークンは ref）
+- 共通の検査基盤 `tools/tla/check.sh` と `formal.yml` は #317 で作った
+
+## Goals / Non-Goals
+
+**Goals:**
+- 今のコードで「落ち着いたら一覧が DB と一致する」を確かめる
+- 過去の不具合（#338 の逆順応答、#389 の前の書き戻し）を反例として再現し、モデルの妥当性を示す
+- 共通の基盤と CI に移す
+
+**Non-Goals:**
+- グループの切り替えと推測グループ（#319 で扱う）
+- 古い一覧（保存済み HTML）を表示している間の取り直し（`staleActiveRef`、online / 画面復帰）。必要なら後の Issue
+- 通信の失敗（Realtime の取り直しの `.catch(() => {})`）。失敗が続くと一致しないのは自明なので、取得は必ず応答する前提にする
+- 401 / 403 による消去
+
+## Decisions
+
+### D1. 一覧の表し方
+書き込みを、コミットされた順に番号を振った「書き込み」の集合で表す。
+
+- `db`：コミット済みの書き込みの集合
+- `shown`：画面の一覧に反映済みの書き込みの集合。取得の応答は、サーバーが読んだ時点の `db` で置き換える。手元への反映は `shown ∪ {w}`
+- 切り替えの先行反映は、まだコミットされていない「意図」を表す印 `optimistic` で表す（`shown` には入れない）。書き戻しで印を消す
+- 性質 `SettledShowsLatest == Settled => shown = db /\ optimistic = {}`
+
+版番号だと「古い一覧に自分の変更だけを当てた」状態を表せないため、集合にする。書き込みが何の値かは見ない（同じ行への書き込みの上書き関係は抽象化する。性質は「どの書き込みまで見えているか」で判定する）。
+
+### D2. 書き込みの種類
+- 他の端末の書き込み：コミットされ、Realtime の通知が 1 つ増える
+- 自分の変更（作成・保存・削除・画像）：コミットされ、Realtime の通知が 1 つ増え、応答が届くと `applyLocal`
+- 自分の切り替え：先行反映 → 結果は非決定的に 3 通り（成功：コミットして `applyLocal`／失敗：コミットされず書き戻して取り直し／応答だけ失敗：コミットされたが書き戻して取り直し）。コミットされれば Realtime の通知が増える
+- 書き込みの総数は定数 `MaxWrites` で抑える
+
+### D3. 取得
+発行 → サーバーが読む（`db` のスナップショット、1 ステップ）→ 応答、の 3 ステップ。発行時に連番を振る。応答時の破棄の規則はモード（定数 `Guard`）で切り替える。
+
+- `"shared"`（今のコード）：連番 < `lastApplied` なら捨てる
+- `"none"`（#338 の前）：捨てない
+- `"perPath"`（採らなかった案）：取得の種類ごとの最新反映と比べる
+
+`applyLocal` は連番を 1 つ進めて `lastApplied` にし、進行中の取得があれば取り直しを発行する（`"shared"` 以外のモードでも同じ動きにするかは実装で決め、README に書く）。
+
+### D4. 切り替え失敗後の取り直し
+定数 `RefetchAfterToggleFailure`（BOOLEAN）。TRUE が今のコード、FALSE が #389 の前。
+
+### D5. 設定と期待
+| 設定 | Guard | RefetchAfterToggleFailure | 期待 |
+|---|---|---|---|
+| Current | shared | TRUE | pass：TypeOK, SettledShowsLatest |
+| Incident338 | none | TRUE | fail：SettledShowsLatest |
+| Incident389 | shared | FALSE | fail：SettledShowsLatest |
+| PerPathGuard | perPath | TRUE | fail：SettledShowsLatest |
+
+旧モデルの `Fixed.cfg`、`RealtimeOnlyGuard.cfg` は消す（`Current` と `PerPathGuard` で足りる）。各設定が期待どおりの理由で破れる（別の経路で偶然破れていない）ことを、反例の手順を読んで確かめる。
+
+### D6. 置き場所と CI
+`tools/auth-session/` と同じ形にする。`covered.tsv`：`useStockItems.ts`、`useStockItemsRealtime.ts`、`StockItemsClient.tsx`（必要なら）。旧モデルにあった backend の 2 ファイルは、GET が 1 文の SELECT であることしか使わないので外す（README に前提として書く）。`formal.yml` に paths と `if: ${{ !cancelled() }}` の step を足す。
+
+## Risks / Trade-offs
+
+- [書き込みの値を見ない抽象] 「同じ行の古い値が新しい値を上書きする」ことを、反映済みの集合の違いとして間接的に捉える → `shown = db` は「どの書き込みまで見えているか」が一致すること。値の一致より強いか同等なので、pass は安全側
+- [状態空間] 書き込み 2〜3、取得の並行で数千〜数万状態の見込み。CI の時間は数秒
