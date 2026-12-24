@@ -5,6 +5,7 @@
 - [ ] 1.3 `covered.tsv` を書き、`tools/tla/check.sh --rehash tools/wanttobuy-delete` でハッシュを記録する
 - [ ] 1.4 `tools/tla/check.sh tools/wanttobuy-delete` が終了コード 0 になることを確かめる
 - [ ] 1.5 ミューテーションで確かめる：`FixConditionalDelete` から条件を外す、`FixSelectForUpdate` でロックを取らない、のそれぞれで `check.sh` が終了コード 1 になる
+- [ ] 1.6 pass が自明でないことを確かめる：修正案の 2 設定に一時的に不変条件「DELETE が 204 を返さない」を足すと TLC が破れる（削除まで到達している）ことを確かめ、外す
 
 ## 2. CI と文書
 

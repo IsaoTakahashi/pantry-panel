@@ -33,7 +33,7 @@ tools/wanttobuy-delete/
   README.md     # 実装との対応表、Postgres の意味論の前提、反例の要約
 ```
 
-`formal.yml` に、このモデルの paths（`tools/wanttobuy-delete/**` と covered の 2 ファイル）と検査の step を足す。`tools/tla/test.sh` が、covered のファイルが paths に無いと失敗するので、足し忘れは自己テストで捕まる。
+`formal.yml` に、このモデルの paths（`tools/wanttobuy-delete/**` と covered の 2 ファイル）と検査の step を足す。step は `if: ${{ !cancelled() }}` で、auth-session の step が失敗しても実行する。乖離の warning の文面は、このモデルのパスを指すようにする（auth-session の step の文面はパスを直書きしている）。`tools/tla/test.sh` が、covered のファイルが paths に無いと失敗するので、足し忘れは自己テストで捕まる。
 
 ### D2. 状態
 - 行：`exists`（BOOLEAN）、`wtb`（BOOLEAN、初期値は非決定的）、`lockedBy`（行ロックを持つトランザクション、または none）
