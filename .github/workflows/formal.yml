@@ -9,11 +9,14 @@ on:
     paths:
       - 'tools/tla/**'
       - 'tools/auth-session/**'
+      - 'tools/wanttobuy-delete/**'
       - '.github/workflows/formal.yml'
       - '.mise.toml'
+      - 'backend/handler/stock_item.go'
       - 'backend/main.go'
       - 'backend/middleware/auth.go'
       - 'backend/middleware/keyfunc.go'
+      - 'backend/repository/stock_item_pg.go'
       - 'frontend/next.config.ts'
       - 'frontend/src/app/auth/clear-session/route.ts'
       - 'frontend/src/app/invite/page.tsx'
@@ -69,6 +72,22 @@ jobs:
             sed -n '/^DRIFT/,$p' "$RUNNER_TEMP/check.log" | grep -E '^ {8}[^ ]' | grep -v 'Re-check' |
               while read -r file; do
                 echo "::warning file=${file%% *}::tools/auth-session models this file and it changed; re-check the model, then run tools/tla/check.sh --rehash tools/auth-session"
+              done
+            exit 0
+          fi
+          exit "$status"
+
+      - name: Check wanttobuy-delete
+        # Runs even when the auth-session step failed, so both verdicts show.
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          status=0
+          tools/tla/check.sh tools/wanttobuy-delete | tee "$RUNNER_TEMP/check.log" || status=${PIPESTATUS[0]}
+          if [ "$status" = 2 ]; then
+            sed -n '/^DRIFT/,$p' "$RUNNER_TEMP/check.log" | grep -E '^ {8}[^ ]' | grep -v 'Re-check' |
+              while read -r file; do
+                echo "::warning file=${file%% *}::tools/wanttobuy-delete models this file and it changed; re-check the model, then run tools/tla/check.sh --rehash tools/wanttobuy-delete"
               done
             exit 0
           fi
