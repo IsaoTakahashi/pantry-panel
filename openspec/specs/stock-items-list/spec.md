@@ -185,7 +185,25 @@ The system SHALL provide a fixed list of categories for selection.
 - **THEN** 削除ボタンが disabled になる
 
 - **WHEN** wantToBuy が true から false に切り替わる
-- **THEN** 削除ボタンが enabled に戻る
+- **THEN** `PATCH /api/stock-items/:id` が成功したあとで、削除ボタンが enabled に戻る
+
+#### Scenario: PATCH の保留中は、その商品のトグルと削除ボタンを無効にする
+- **WHEN** ユーザーがトグルボタンをクリックし、`PATCH /api/stock-items/:id` の応答を待っている
+- **THEN** トグルボタンの `aria-pressed` は押した後の値を示す
+- **AND** その商品のトグルボタンは aria-disabled になり（フォーカスは保つ）、削除ボタンは disabled になる
+- **AND** 保留中にトグルボタンを押しても、`PATCH /api/stock-items/:id` は追加で呼ばれない
+- **AND** 他の商品のトグルボタンと削除ボタンは、それぞれの wantToBuy に従い、保留の影響を受けない
+
+#### Scenario: PATCH が終わるとトグルボタンが有効に戻る
+- **WHEN** 保留中の `PATCH /api/stock-items/:id` の結果を一覧に反映し終える（成功なら API が返した値で置き換え、失敗なら押す前の値に戻す。古い一覧の表示中は全件の取り直しが終わるまで保留が続く）
+- **THEN** その商品のトグルボタンは aria-disabled でなくなる
+- **AND** 削除ボタンは、確定した wantToBuy（成功なら API が返した値、失敗なら押す前の値）に従う
+
+#### Scenario: 「買いたい」を外した直後に削除しても 409 にならない
+- **WHEN** ユーザーが wantToBuy=true の商品のトグルを押して false にし、すぐに削除しようとする
+- **THEN** 削除ボタンは PATCH が成功するまで押せない
+- **AND** PATCH の成功後に削除すると、商品は削除される
+
 #### Scenario: トグルの失敗は対象の商品だけをもとに戻す
 - **WHEN** ユーザーがトグルボタンをクリックし、`PATCH /api/stock-items/:id` が失敗する
 - **AND** その間に Realtime の再取得で他の商品の変更が一覧に反映されている
