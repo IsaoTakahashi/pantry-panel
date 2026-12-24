@@ -1,0 +1,2 @@
+backend/handler/stock_item.go	032d42d7702d01db902e142d6cdd9f859fbd199a
+backend/repository/stock_item_pg.go	239da3d5bccfbcde443a70283a23c56d5d401e5e
