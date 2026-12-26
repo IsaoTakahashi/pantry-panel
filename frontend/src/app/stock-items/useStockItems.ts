@@ -188,13 +188,27 @@ export function useStockItems(
   const effectiveGroupIdRef = useRef(effectiveGroupId);
   effectiveGroupIdRef.current = effectiveGroupId;
 
+  // 「買いたい」の PATCH の保留中の商品の、押した後の wantToBuy（id → 値）。
+  // 保留中に取り直した一覧は、PATCH のコミット前の値を運びうるので、反映のとき
+  // この値で wantToBuy だけを上書きする（Issue #413）。
+  const optimisticWantToBuyRef = useRef<Map<string, boolean>>(new Map());
+
   const applyFetched = useCallback(
     (fetchId: number, groupId: string | undefined, data: StockItem[]) => {
       if (groupId !== effectiveGroupIdRef.current) return;
       if (fetchId < lastAppliedRef.current) return;
       lastAppliedRef.current = fetchId;
       staleActiveRef.current = false;
-      setItems(data);
+      const optimistic = optimisticWantToBuyRef.current;
+      setItems(
+        optimistic.size === 0
+          ? data
+          : data.map((i) =>
+              optimistic.has(i.id)
+                ? { ...i, wantToBuy: optimistic.get(i.id) as boolean }
+                : i,
+            ),
+      );
       setStaleAgeMs(null);
     },
     [],
@@ -529,6 +543,7 @@ export function useStockItems(
   const handleToggleWantToBuy = async (item: StockItem): Promise<void> => {
     if (pendingToggleIdsRef.current.has(item.id)) return;
     pendingToggleIdsRef.current.add(item.id);
+    optimisticWantToBuyRef.current.set(item.id, !item.wantToBuy);
     setPendingToggleIds((prev) => new Set(prev).add(item.id));
     setItems((prev) =>
       prev.map((i) =>
@@ -543,8 +558,10 @@ export function useStockItems(
         effectiveGroupId,
       );
       await applyMutation((prev) => replaceStockItem(prev, updated));
+      optimisticWantToBuyRef.current.delete(item.id);
       setMutationError(null);
     } catch {
+      optimisticWantToBuyRef.current.delete(item.id);
       setItems((prev) =>
         prev.map((i) =>
           i.id === item.id ? { ...i, wantToBuy: item.wantToBuy } : i,

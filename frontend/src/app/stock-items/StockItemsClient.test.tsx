@@ -1112,4 +1112,40 @@ describe("StockItemsClient: 買いたいの切り替えの保留中は、その�
       ).not.toBeInTheDocument(),
     );
   });
+
+  // Issue #413: 保留中に Realtime の取り直しが押す前の値を運んできても、
+  // aria-pressed は押した後の値のまま（S-6）。
+  it("保留中に Realtime の取り直しが届いても、aria-pressed は押した後の値のまま", async () => {
+    const { fetchStockItems } = await import("@/lib/api");
+    let captureOnChange: (() => void) | undefined;
+    vi.mocked(useStockItemsRealtime).mockImplementation((cb) => {
+      captureOnChange = cb;
+    });
+    const { pending, misoToggle } = await renderAndToggleMiso({
+      simple: false,
+    });
+
+    // 味噌は wantToBuy: true のまま（押す前の値）で、醤油の名前が変わった一覧
+    vi.mocked(fetchStockItems).mockResolvedValue([
+      { ...mockItems[0], name: "濃口醤油" },
+      mockItems[1],
+    ]);
+    await act(async () => {
+      captureOnChange?.();
+    });
+    await screen.findByText("濃口醤油");
+
+    expect(misoToggle()).toHaveAttribute("aria-pressed", "false");
+    expect(misoToggle()).toHaveAttribute("aria-disabled", "true");
+    expect(misoButton("削除")).toBeDisabled();
+
+    await act(async () => {
+      pending.resolve({ ...mockItems[1], wantToBuy: false });
+    });
+    await waitFor(() =>
+      expect(misoToggle()).not.toHaveAttribute("aria-disabled", "true"),
+    );
+    expect(misoToggle()).toHaveAttribute("aria-pressed", "false");
+    expect(misoButton("削除")).toBeEnabled();
+  });
 });
