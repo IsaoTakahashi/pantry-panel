@@ -234,7 +234,7 @@ describe("StockItemsClient", () => {
     {
       label: "その他のエラー",
       error: new Error("HTTP 500"),
-      message: "HTTP 500",
+      message: "保存できませんでした",
     },
   ])(
     "編集の保存が $label で失敗するとモーダル内にエラーが出て閉じず、一覧が残る（#377）",
@@ -657,6 +657,75 @@ describe("StockItemsClient", () => {
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     });
 
+    expect(
+      screen.getByRole("button", { name: "買いたいものだけ" }),
+    ).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("URL登録フローで画像付きの作成をし、画像の更新だけが失敗すると、モーダルが閉じて帯が出る", async () => {
+    // Scenario: S-6
+    const {
+      fetchStockItems,
+      createStockItem,
+      updateStockItem,
+      extractFromUrlStream,
+    } = await import("@/lib/api");
+    const newItem = {
+      id: "3",
+      name: "みりん",
+      category: "調味料",
+      imageUrl: null,
+      sourceUrl: "https://example.com/product",
+      wantToBuy: false,
+      createdAt: "2026-01-03T00:00:00Z",
+      updatedAt: "2026-01-03T00:00:00Z",
+      sortedAt: "2026-01-03T00:00:00Z",
+    };
+    vi.mocked(fetchStockItems).mockResolvedValueOnce(mockItems);
+    vi.mocked(createStockItem).mockResolvedValue(newItem);
+    vi.mocked(updateStockItem).mockRejectedValue(new Error("HTTP 500"));
+    vi.mocked(extractFromUrlStream).mockImplementation(
+      async (_url, _onProgress, onDone) => {
+        onDone({ name: "みりん", imageUrl: "https://example.com/m.jpg" });
+      },
+    );
+
+    const user = userEvent.setup();
+    render(<StockItemsClient initialItems={null} renderedAt={Date.now()} />);
+    await waitFor(() => {
+      expect(screen.getByText("醤油")).toBeInTheDocument();
+    });
+
+    await user.click(screen.getByRole("button", { name: "買いたいものだけ" }));
+    await user.click(screen.getByRole("button", { name: "URLから追加" }));
+    const urlDialog = screen.getByRole("dialog");
+    await user.type(
+      within(urlDialog).getByRole("textbox"),
+      "https://example.com/product",
+    );
+    await user.click(within(urlDialog).getByRole("button", { name: "抽出" }));
+    await waitFor(() => {
+      expect(screen.getByLabelText("名前")).toHaveValue("みりん");
+    });
+    await user.click(screen.getByRole("button", { name: "追加" }));
+
+    await waitFor(() => {
+      expect(updateStockItem).toHaveBeenCalledWith(
+        "3",
+        { imageUrl: "https://example.com/m.jpg" },
+        expect.anything(),
+        expect.anything(),
+      );
+    });
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    });
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "商品は追加しましたが、画像を設定できませんでした",
+    );
+    expect(screen.getByText("みりん").closest("article")).not.toBeNull();
+    expect(screen.queryByText("追加できませんでした")).not.toBeInTheDocument();
+    expect(screen.queryByText(/HTTP 500/)).not.toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: "買いたいものだけ" }),
     ).toHaveAttribute("aria-pressed", "false");

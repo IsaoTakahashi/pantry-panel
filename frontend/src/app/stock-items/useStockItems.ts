@@ -524,7 +524,10 @@ export function useStockItems(
       }
     }
     await applyMutation((prev) => addStockItem(prev, final));
-    if (imageError !== undefined) throw imageError;
+    // 商品は作られているので、画像だけの失敗は投げずに帯に出す（モーダルを閉じる）。
+    if (imageError !== undefined) {
+      setMutationError("商品は追加しましたが、画像を設定できませんでした");
+    }
   };
 
   const handleSave = async (name: string, category: string): Promise<void> => {

@@ -54,6 +54,18 @@ const secondItem: StockItem = {
   sortedAt: "2026-01-01T00:00:00Z",
 };
 
+const failures: [string, unknown, RegExp | null][] = [
+  ["HTTP 500", new Error("HTTP 500"), /HTTP 500/],
+  ["Failed to fetch", new TypeError("Failed to fetch"), /Failed to fetch/],
+  [
+    "TimeoutError",
+    new DOMException("signal timed out", "TimeoutError"),
+    /signal timed out/,
+  ],
+  ["message が空", new Error(""), null],
+  ["Error でない値", undefined, null],
+];
+
 describe("EditItemModal", () => {
   it("isOpen=falseのとき何も表示しない", () => {
     render(
@@ -156,7 +168,37 @@ describe("EditItemModal", () => {
     await waitFor(() => {
       expect(screen.getByText("その商品は登録済みです")).toBeInTheDocument();
     });
+    expect(screen.queryByText("保存できませんでした")).not.toBeInTheDocument();
   });
+
+  it.each(failures)(
+    "409 以外の失敗（%s）は「保存できませんでした」と表示し、閉じない",
+    async (_label, reason, original) => {
+      const user = userEvent.setup();
+      const onClose = vi.fn();
+      const onSave = vi.fn().mockRejectedValue(reason);
+      render(
+        <EditItemModal
+          item={originalItem}
+          isOpen={true}
+          onClose={onClose}
+          onSave={onSave}
+        />,
+      );
+      await user.click(screen.getByRole("button", { name: "保存" }));
+
+      expect(
+        await screen.findByText("保存できませんでした"),
+      ).toBeInTheDocument();
+      if (original)
+        expect(screen.queryByText(original)).not.toBeInTheDocument();
+      expect(
+        screen.queryByText("エラーが発生しました"),
+      ).not.toBeInTheDocument();
+      expect(onClose).not.toHaveBeenCalled();
+      expect(screen.getByLabelText("名前")).toBeInTheDocument();
+    },
+  );
 
   it("キャンセルボタンを押すと onClose が呼ばれる", async () => {
     const user = userEvent.setup();
