@@ -132,11 +132,11 @@ describe("fetchStockItems", () => {
     vi.spyOn(global, "fetch").mockResolvedValue(
       new Response(JSON.stringify([]), { status: 200 }),
     );
+    const controller = new AbortController();
+    vi.spyOn(AbortSignal, "timeout").mockReturnValue(controller.signal);
     await fetchStockItems();
-    expect(global.fetch).toHaveBeenCalledWith(
-      expect.any(String),
-      expect.objectContaining({ signal: expect.any(AbortSignal) }),
-    );
+    expect(AbortSignal.timeout).toHaveBeenCalledWith(10_000);
+    expect(vi.mocked(fetch).mock.calls[0][1]?.signal).toBe(controller.signal);
   });
 });
 
@@ -207,6 +207,41 @@ describe("updateStockItem", () => {
     await expect(updateStockItem("1", { name: "醤油" })).rejects.toThrow(
       "HTTP 409",
     );
+  });
+
+  it("10 秒の打ち切り用の signal を fetch に渡す", async () => {
+    const controller = new AbortController();
+    vi.spyOn(AbortSignal, "timeout").mockReturnValue(controller.signal);
+    vi.spyOn(global, "fetch").mockResolvedValue(
+      new Response(JSON.stringify({ id: "1" }), { status: 200 }),
+    );
+
+    await updateStockItem("1", { wantToBuy: true });
+
+    expect(AbortSignal.timeout).toHaveBeenCalledTimes(1);
+    expect(AbortSignal.timeout).toHaveBeenCalledWith(10_000);
+    const init = vi.mocked(fetch).mock.calls[0][1];
+    expect(init?.signal).toBe(controller.signal);
+    expect(init?.method).toBe("PATCH");
+  });
+
+  it("signal が打ち切られると TimeoutError のまま reject する", async () => {
+    const controller = new AbortController();
+    vi.spyOn(AbortSignal, "timeout").mockReturnValue(controller.signal);
+    vi.spyOn(global, "fetch").mockImplementation(
+      (_input, init) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () =>
+            reject(init.signal?.reason),
+          );
+        }),
+    );
+
+    const promise = updateStockItem("1", { wantToBuy: true });
+    expect(vi.mocked(fetch).mock.calls[0][1]?.signal).toBe(controller.signal);
+    controller.abort(new DOMException("signal timed out", "TimeoutError"));
+
+    await expect(promise).rejects.toMatchObject({ name: "TimeoutError" });
   });
 });
 
