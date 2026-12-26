@@ -159,3 +159,52 @@ describe("ItemCardSimple", () => {
     expect(onImageEdit).toHaveBeenCalledWith(baseItem);
   });
 });
+
+// Issue #408: 「買いたい」の PATCH の保留中は、トグルを無効にする。
+describe("ItemCardSimple: 買いたいの切り替えの保留中", () => {
+  function renderCard(wantToBuy: boolean, isTogglingWantToBuy?: boolean) {
+    const handlers = {
+      onEdit: vi.fn(),
+      onToggleWantToBuy: vi.fn(),
+      onDelete: vi.fn(),
+      onImageEdit: vi.fn(),
+    };
+    render(
+      <ItemCardSimple
+        item={{ ...baseItem, wantToBuy }}
+        isTogglingWantToBuy={isTogglingWantToBuy}
+        {...handlers}
+      />,
+    );
+    return handlers;
+  }
+
+  it.each([true, false])(
+    "wantToBuy=%s で保留中は、トグルが aria-disabled でフォーカスを保ち、aria-pressed は変わらず、クリックしても編集は開かない",
+    async (wantToBuy) => {
+      const handlers = renderCard(wantToBuy, true);
+      const toggle = screen.getByRole("button", { name: "want to buy" });
+
+      expect(toggle).toHaveAttribute("aria-disabled", "true");
+      expect(toggle).toBeEnabled();
+      expect(toggle).toHaveAttribute("aria-pressed", String(wantToBuy));
+
+      toggle.focus();
+      expect(toggle).toHaveFocus();
+      await userEvent.click(toggle);
+      expect(toggle).toHaveFocus();
+      expect(handlers.onEdit).not.toHaveBeenCalled();
+    },
+  );
+
+  it("isTogglingWantToBuy を省略すると、トグルは有効で、削除ボタンは描画されない", () => {
+    renderCard(false);
+
+    expect(
+      screen.getByRole("button", { name: "want to buy" }),
+    ).not.toHaveAttribute("aria-disabled", "true");
+    expect(
+      screen.queryByRole("button", { name: "削除" }),
+    ).not.toBeInTheDocument();
+  });
+});

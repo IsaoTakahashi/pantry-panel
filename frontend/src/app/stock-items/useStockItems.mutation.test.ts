@@ -840,3 +840,242 @@ describe("変更の失敗は mutationError に操作ごとの文言で入り、e
     expect(result.current.error).toBeNull();
   });
 });
+
+// Issue #408: 「買いたい」の PATCH が終わるまで、その商品を pendingToggleIds に
+// 入れる。画面はこの集合でトグルと削除を無効にし、DELETE が PATCH より先に
+// サーバーに届いて 409 になるのと、2 つの PATCH の応答が逆順に届くのを防ぐ。
+describe("買いたいの切り替えの保留中は、その商品を pendingToggleIds に入れる", () => {
+  it("保留中は集合に入り、成功すると外れて応答の商品に置き換わる", async () => {
+    const { result } = await renderLoaded();
+    const pending = deferred<StockItem>();
+    vi.mocked(updateStockItem).mockReturnValue(pending.promise);
+
+    let togglePromise: Promise<void> | undefined;
+    act(() => {
+      togglePromise = result.current.handleToggleWantToBuy(sato);
+    });
+    expect(result.current.pendingToggleIds.has("3")).toBe(true);
+    expect(result.current.items.find((i) => i.id === "3")?.wantToBuy).toBe(
+      true,
+    );
+
+    const updated = {
+      ...sato,
+      wantToBuy: true,
+      sortedAt: "2026-12-20T05:00:00Z",
+    };
+    await act(async () => {
+      pending.resolve(updated);
+      await togglePromise;
+    });
+
+    expect(result.current.pendingToggleIds.size).toBe(0);
+    expect(result.current.items.find((i) => i.id === "3")).toEqual(updated);
+  });
+
+  it("失敗すると、取り直しの完了を待たずに外れる", async () => {
+    const { result } = await renderLoaded();
+    const refetch = deferred<StockItem[]>();
+    vi.mocked(updateStockItem).mockRejectedValue(new Error("更新に失敗"));
+    vi.mocked(fetchStockItems).mockReturnValueOnce(refetch.promise);
+
+    await act(async () => {
+      await result.current.handleToggleWantToBuy(sato);
+    });
+
+    expect(fetchStockItems).toHaveBeenCalledTimes(2);
+    expect(result.current.items.find((i) => i.id === "3")?.wantToBuy).toBe(
+      false,
+    );
+    expect(result.current.mutationError).toBe(
+      "買いたいの切り替えに失敗しました",
+    );
+    expect(result.current.pendingToggleIds.size).toBe(0);
+
+    await act(async () => {
+      refetch.resolve(serverList);
+    });
+    expect(result.current.pendingToggleIds.size).toBe(0);
+  });
+
+  it("古い一覧の表示中の成功は、全件の取り直しが終わるまで保留が続く", async () => {
+    vi.mocked(fetchStockItems).mockReturnValueOnce(new Promise(() => {}));
+    const renderedAt = Date.now() - 5 * 60_000;
+    const { result } = renderHook(() =>
+      useStockItems("test-token", "group-1", vi.fn(), true, serverList, {
+        renderedAt,
+      }),
+    );
+    await waitFor(() => expect(result.current.staleAgeMs).not.toBeNull());
+
+    const refetch = deferred<StockItem[]>();
+    vi.mocked(fetchStockItems).mockReturnValueOnce(refetch.promise);
+    vi.mocked(updateStockItem).mockResolvedValue({ ...sato, wantToBuy: true });
+
+    let togglePromise: Promise<void> | undefined;
+    act(() => {
+      togglePromise = result.current.handleToggleWantToBuy(sato);
+    });
+    await waitFor(() => expect(fetchStockItems).toHaveBeenCalledTimes(2));
+    expect(result.current.pendingToggleIds.has("3")).toBe(true);
+
+    await act(async () => {
+      refetch.resolve(serverList);
+      await togglePromise;
+    });
+    expect(result.current.pendingToggleIds.size).toBe(0);
+  });
+
+  describe("保留中の再呼び出し", () => {
+    it("(a) 再描画のあとの 2 回目は PATCH せず、値も戻さない", async () => {
+      const { result } = await renderLoaded();
+      const pending = deferred<StockItem>();
+      vi.mocked(updateStockItem).mockReturnValue(pending.promise);
+
+      let first: Promise<void> | undefined;
+      act(() => {
+        first = result.current.handleToggleWantToBuy(sato);
+      });
+      await act(async () => {
+        await result.current.handleToggleWantToBuy(sato);
+      });
+
+      expect(updateStockItem).toHaveBeenCalledTimes(1);
+      expect(result.current.items.find((i) => i.id === "3")?.wantToBuy).toBe(
+        true,
+      );
+
+      await act(async () => {
+        pending.resolve({ ...sato, wantToBuy: true });
+        await first;
+      });
+    });
+
+    it("(b) 同じ act の中の連続 2 回も、PATCH は 1 回だけ", async () => {
+      const { result } = await renderLoaded();
+      const pending = deferred<StockItem>();
+      vi.mocked(updateStockItem).mockReturnValue(pending.promise);
+      const handle = result.current.handleToggleWantToBuy;
+
+      let first: Promise<void> | undefined;
+      await act(async () => {
+        first = handle(sato);
+        await handle(sato);
+      });
+
+      expect(updateStockItem).toHaveBeenCalledTimes(1);
+      expect(result.current.items.find((i) => i.id === "3")?.wantToBuy).toBe(
+        true,
+      );
+
+      await act(async () => {
+        pending.resolve({ ...sato, wantToBuy: true });
+        await first;
+      });
+    });
+
+    it("(c) 完了したあとの呼び出しは、再び PATCH する", async () => {
+      const { result } = await renderLoaded();
+      vi.mocked(updateStockItem).mockResolvedValueOnce({
+        ...sato,
+        wantToBuy: true,
+      });
+      await act(async () => {
+        await result.current.handleToggleWantToBuy(sato);
+      });
+      vi.mocked(updateStockItem).mockResolvedValueOnce(sato);
+
+      await act(async () => {
+        await result.current.handleToggleWantToBuy({
+          ...sato,
+          wantToBuy: true,
+        });
+      });
+
+      expect(updateStockItem).toHaveBeenCalledTimes(2);
+      expect(updateStockItem).toHaveBeenLastCalledWith(
+        "3",
+        { wantToBuy: false },
+        "test-token",
+        "group-1",
+      );
+    });
+  });
+
+  it.each([
+    {
+      order: "醤油を resolve → 砂糖を reject",
+      first: "shoyu",
+      remaining: ["3"],
+    },
+    {
+      order: "砂糖を reject → 醤油を resolve",
+      first: "sato",
+      remaining: ["1"],
+    },
+  ])(
+    "2 つの商品の保留が重なっても、片方の完了でもう片方は外れない（$order）",
+    async ({ first, remaining }) => {
+      const { result } = await renderLoaded();
+      const shoyuPatch = deferred<StockItem>();
+      const satoPatch = deferred<StockItem>();
+      vi.mocked(updateStockItem)
+        .mockReturnValueOnce(shoyuPatch.promise)
+        .mockReturnValueOnce(satoPatch.promise);
+
+      let shoyuToggle: Promise<void> | undefined;
+      let satoToggle: Promise<void> | undefined;
+      act(() => {
+        shoyuToggle = result.current.handleToggleWantToBuy(shoyu);
+      });
+      act(() => {
+        satoToggle = result.current.handleToggleWantToBuy(sato);
+      });
+      expect([...result.current.pendingToggleIds].sort()).toEqual(["1", "3"]);
+
+      const shoyuUpdated = { ...shoyu, wantToBuy: true };
+      // 失敗後の取り直しは、サーバーの確定した値を返す
+      vi.mocked(fetchStockItems).mockResolvedValue([shoyuUpdated, miso, sato]);
+      const finishShoyu = async () => {
+        shoyuPatch.resolve(shoyuUpdated);
+        await shoyuToggle;
+      };
+      const finishSato = async () => {
+        satoPatch.reject(new Error("更新に失敗"));
+        await satoToggle;
+      };
+      await act(first === "shoyu" ? finishShoyu : finishSato);
+      expect([...result.current.pendingToggleIds]).toEqual(remaining);
+
+      await act(first === "shoyu" ? finishSato : finishShoyu);
+      expect(result.current.pendingToggleIds.size).toBe(0);
+      expect(result.current.items.find((i) => i.id === "1")).toEqual(
+        shoyuUpdated,
+      );
+      expect(result.current.items.find((i) => i.id === "3")?.wantToBuy).toBe(
+        false,
+      );
+    },
+  );
+
+  it.each([{ outcome: "resolve" }, { outcome: "reject" }])(
+    "保留中にアンマウントしても、$outcome で例外もエラー出力も出ない",
+    async ({ outcome }) => {
+      const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+      const { result, unmount } = await renderLoaded();
+      const pending = deferred<StockItem>();
+      vi.mocked(updateStockItem).mockReturnValue(pending.promise);
+
+      let togglePromise: Promise<void> | undefined;
+      act(() => {
+        togglePromise = result.current.handleToggleWantToBuy(sato);
+      });
+      unmount();
+      if (outcome === "resolve") pending.resolve({ ...sato, wantToBuy: true });
+      else pending.reject(new Error("更新に失敗"));
+
+      await expect(togglePromise).resolves.toBeUndefined();
+      expect(errorSpy).not.toHaveBeenCalled();
+    },
+  );
+});
