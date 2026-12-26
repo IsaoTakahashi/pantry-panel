@@ -135,6 +135,7 @@ describe("fetchStockItems", () => {
     const controller = new AbortController();
     vi.spyOn(AbortSignal, "timeout").mockReturnValue(controller.signal);
     await fetchStockItems();
+    expect(AbortSignal.timeout).toHaveBeenCalledTimes(1);
     expect(AbortSignal.timeout).toHaveBeenCalledWith(10_000);
     expect(vi.mocked(fetch).mock.calls[0][1]?.signal).toBe(controller.signal);
   });
