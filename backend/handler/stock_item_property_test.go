@@ -116,9 +116,11 @@ var spellings = [4][]string{
 }
 
 // nearKeys are keys close to a real field name that must be ignored.
-var nearKeys = []string{"image_url", "imageUr", "imageUrls", "image", "names", "category_", "want_to_buy", "wantToBuys"}
+var nearKeys = []string{"image_url", "imageUr", "imageUrls", "image", "names", "category_", "want_to_buy", "wantToBuys",
+	// sourceUrl is set only on creation; PATCH ignores it (#401).
+	"sourceUrl", "SourceUrl", "SOURCEURL", "sourceurl"}
 
-var fieldNames = []string{"name", "category", "wanttobuy", "imageurl", "sourceurl"}
+var fieldNames = []string{"name", "category", "wanttobuy", "imageurl"}
 
 var (
 	wsGen        = rapid.StringMatching(`[ \t\n\r]{0,3}`)
@@ -505,9 +507,6 @@ func checkParams(t *rapid.T, b body, p repository.UpdateParams) {
 		t.Fatalf("ImageURL: want {Value: nil}, got %+v\nbody: %q", p.ImageURL, b.text)
 	case img.kind == kStr && (p.ImageURL == nil || p.ImageURL.Value == nil || *p.ImageURL.Value != img.s):
 		t.Fatalf("ImageURL: want %q, got %+v\nbody: %q", img.s, p.ImageURL, b.text)
-	}
-	if p.SourceURL != nil {
-		t.Fatalf("SourceURL: want nil, got %+v\nbody: %q", p.SourceURL, b.text)
 	}
 }
 

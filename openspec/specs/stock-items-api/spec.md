@@ -51,7 +51,7 @@ The system SHALL create a new stock item via `POST /api/stock-items` with name, 
 - **THEN** the API returns 400 Bad Request with an error message
 
 ### Requirement: Update stock item
-The system SHALL partially update a stock item via `PATCH /api/stock-items/:id`, including optional `sourceUrl` update.
+The system SHALL partially update a stock item via `PATCH /api/stock-items/:id`. `sourceUrl` is set only on creation and SHALL NOT be changed by `PATCH`.
 
 #### Scenario: Update name
 - **WHEN** a request with a new name is sent for an existing item
@@ -78,10 +78,10 @@ The system SHALL partially update a stock item via `PATCH /api/stock-items/:id`,
 - **AND** sorted_at is NOT changed
 
 #### Scenario: Update sourceUrl
-- **WHEN** a request with a new `sourceUrl` value is sent for an existing item
-- **THEN** the API returns 200 with the updated item
-- **AND** `sourceUrl` is updated to the new value
-- **AND** `sourceUrl` MAY be set to null to clear it
+- **WHEN** a request whose body contains a `sourceUrl` key (in any letter case, with a string or null value) is sent for an existing item
+- **THEN** the API returns 200 with the updated item, ignoring the `sourceUrl` key like any unknown key
+- **AND** the item's `sourceUrl` is not changed
+- **AND** the other fields in the body are applied as usual
 
 #### Scenario: Item not found
 - **WHEN** a request is sent for a non-existent item ID

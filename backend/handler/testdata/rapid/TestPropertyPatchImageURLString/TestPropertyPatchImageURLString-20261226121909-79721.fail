@@ -1,0 +1,91 @@
+# 2026/12/26 12:19:09.811077 [TestPropertyPatchImageURLString] [rapid] draw mode: 0
+# 2026/12/26 12:19:09.811079 [TestPropertyPatchImageURLString] [rapid] draw dups: 0
+# 2026/12/26 12:19:09.811079 [TestPropertyPatchImageURLString] [rapid] draw spelling: 0
+# 2026/12/26 12:19:09.811080 [TestPropertyPatchImageURLString] [rapid] draw str: ""
+# 2026/12/26 12:19:09.811080 [TestPropertyPatchImageURLString] [rapid] draw unknownInEmpty: true
+# 2026/12/26 12:19:09.811081 [TestPropertyPatchImageURLString] [rapid] draw nUnknown: 2
+# 2026/12/26 12:19:09.811081 [TestPropertyPatchImageURLString] [rapid] draw nearKey: false
+# 2026/12/26 12:19:09.811081 [TestPropertyPatchImageURLString] [rapid] draw unknownKey: "A"
+# 2026/12/26 12:19:09.811082 [TestPropertyPatchImageURLString] [rapid] draw jsonKind: 0
+# 2026/12/26 12:19:09.811082 [TestPropertyPatchImageURLString] [rapid] draw nearKey: true
+# 2026/12/26 12:19:09.811082 [TestPropertyPatchImageURLString] [rapid] draw near: "sourceUrl"
+# 2026/12/26 12:19:09.811083 [TestPropertyPatchImageURLString] [rapid] draw jsonKind: 3
+# 2026/12/26 12:19:09.811083 [TestPropertyPatchImageURLString] [rapid] draw str: ""
+# 2026/12/26 12:19:09.811083 [TestPropertyPatchImageURLString] [rapid] draw next: 0
+# 2026/12/26 12:19:09.811084 [TestPropertyPatchImageURLString] [rapid] draw next: 0
+# 2026/12/26 12:19:09.811084 [TestPropertyPatchImageURLString] [rapid] draw next: 0
+# 2026/12/26 12:19:09.811084 [TestPropertyPatchImageURLString] [rapid] draw ws: ""
+# 2026/12/26 12:19:09.811085 [TestPropertyPatchImageURLString] [rapid] draw ws: ""
+# 2026/12/26 12:19:09.811085 [TestPropertyPatchImageURLString] [rapid] draw ws: ""
+# 2026/12/26 12:19:09.811086 [TestPropertyPatchImageURLString] [rapid] draw ws: ""
+# 2026/12/26 12:19:09.811086 [TestPropertyPatchImageURLString] [rapid] draw ws: ""
+# 2026/12/26 12:19:09.811087 [TestPropertyPatchImageURLString] [rapid] draw ws: ""
+# 2026/12/26 12:19:09.811087 [TestPropertyPatchImageURLString] [rapid] draw ws: ""
+# 2026/12/26 12:19:09.811087 [TestPropertyPatchImageURLString] [rapid] draw ws: ""
+# 2026/12/26 12:19:09.811087 [TestPropertyPatchImageURLString] [rapid] draw ws: ""
+# 2026/12/26 12:19:09.811088 [TestPropertyPatchImageURLString] [rapid] draw ws: ""
+# 2026/12/26 12:19:09.811088 [TestPropertyPatchImageURLString] [rapid] draw ws: ""
+# 2026/12/26 12:19:09.811088 [TestPropertyPatchImageURLString] [rapid] draw ws: ""
+# 2026/12/26 12:19:09.811088 [TestPropertyPatchImageURLString] [rapid] draw ws: ""
+# 2026/12/26 12:19:09.811089 [TestPropertyPatchImageURLString] [rapid] draw ws: ""
+# 2026/12/26 12:19:09.811089 [TestPropertyPatchImageURLString] [rapid] draw ws: ""
+# 2026/12/26 12:19:09.811097 [TestPropertyPatchImageURLString] Name: want nil, got ""
+# body: "{\"imageUrl\":\"\",\"A\":null,\"sourceUrl\":\"\"}"
+# 
+v0.4.8#9347415613126349206
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x1
+0x0
+0x38e38e38e38e4
+0x2
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x1
+0x9867f1f40f739
+0x8
+0x0
+0x38e38e38e38e4
+0x3
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0

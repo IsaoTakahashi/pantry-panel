@@ -22,7 +22,6 @@ type UpdateStockItemRequest = {
   category?: string;
   wantToBuy?: boolean;
   imageUrl?: string | null;
-  sourceUrl?: string | null;
 };
 
 type ImageSearchResult = {

@@ -1,0 +1,106 @@
+# 2026/12/26 12:19:09.437681 [TestPropertyPatchImageURLAbsent] [rapid] draw mode: 1
+# 2026/12/26 12:19:09.437693 [TestPropertyPatchImageURLAbsent] [rapid] draw dups: 0
+# 2026/12/26 12:19:09.437694 [TestPropertyPatchImageURLAbsent] [rapid] draw spelling: 0
+# 2026/12/26 12:19:09.437695 [TestPropertyPatchImageURLAbsent] [rapid] draw str: ""
+# 2026/12/26 12:19:09.437696 [TestPropertyPatchImageURLAbsent] [rapid] draw dups: 0
+# 2026/12/26 12:19:09.437696 [TestPropertyPatchImageURLAbsent] [rapid] draw spelling: 0
+# 2026/12/26 12:19:09.437696 [TestPropertyPatchImageURLAbsent] [rapid] draw str: ""
+# 2026/12/26 12:19:09.437697 [TestPropertyPatchImageURLAbsent] [rapid] draw wantFinal: 3
+# 2026/12/26 12:19:09.437698 [TestPropertyPatchImageURLAbsent] [rapid] draw dups: 0
+# 2026/12/26 12:19:09.437698 [TestPropertyPatchImageURLAbsent] [rapid] draw spelling: 0
+# 2026/12/26 12:19:09.437701 [TestPropertyPatchImageURLAbsent] [rapid] draw nUnknown: 1
+# 2026/12/26 12:19:09.437701 [TestPropertyPatchImageURLAbsent] [rapid] draw nearKey: true
+# 2026/12/26 12:19:09.437701 [TestPropertyPatchImageURLAbsent] [rapid] draw near: "sourceUrl"
+# 2026/12/26 12:19:09.437702 [TestPropertyPatchImageURLAbsent] [rapid] draw jsonKind: 4
+# 2026/12/26 12:19:09.437702 [TestPropertyPatchImageURLAbsent] [rapid] draw next: 0
+# 2026/12/26 12:19:09.437702 [TestPropertyPatchImageURLAbsent] [rapid] draw next: 0
+# 2026/12/26 12:19:09.437703 [TestPropertyPatchImageURLAbsent] [rapid] draw next: 0
+# 2026/12/26 12:19:09.437703 [TestPropertyPatchImageURLAbsent] [rapid] draw next: 0
+# 2026/12/26 12:19:09.437705 [TestPropertyPatchImageURLAbsent] [rapid] draw ws: ""
+# 2026/12/26 12:19:09.437707 [TestPropertyPatchImageURLAbsent] [rapid] draw ws: ""
+# 2026/12/26 12:19:09.437707 [TestPropertyPatchImageURLAbsent] [rapid] draw ws: ""
+# 2026/12/26 12:19:09.437707 [TestPropertyPatchImageURLAbsent] [rapid] draw ws: ""
+# 2026/12/26 12:19:09.437708 [TestPropertyPatchImageURLAbsent] [rapid] draw ws: ""
+# 2026/12/26 12:19:09.437708 [TestPropertyPatchImageURLAbsent] [rapid] draw ws: ""
+# 2026/12/26 12:19:09.437708 [TestPropertyPatchImageURLAbsent] [rapid] draw ws: ""
+# 2026/12/26 12:19:09.437709 [TestPropertyPatchImageURLAbsent] [rapid] draw ws: ""
+# 2026/12/26 12:19:09.437709 [TestPropertyPatchImageURLAbsent] [rapid] draw ws: ""
+# 2026/12/26 12:19:09.437709 [TestPropertyPatchImageURLAbsent] [rapid] draw ws: ""
+# 2026/12/26 12:19:09.437710 [TestPropertyPatchImageURLAbsent] [rapid] draw ws: ""
+# 2026/12/26 12:19:09.437710 [TestPropertyPatchImageURLAbsent] [rapid] draw ws: ""
+# 2026/12/26 12:19:09.437711 [TestPropertyPatchImageURLAbsent] [rapid] draw ws: ""
+# 2026/12/26 12:19:09.437711 [TestPropertyPatchImageURLAbsent] [rapid] draw ws: ""
+# 2026/12/26 12:19:09.437712 [TestPropertyPatchImageURLAbsent] [rapid] draw ws: ""
+# 2026/12/26 12:19:09.437712 [TestPropertyPatchImageURLAbsent] [rapid] draw ws: ""
+# 2026/12/26 12:19:09.437712 [TestPropertyPatchImageURLAbsent] [rapid] draw ws: ""
+# 2026/12/26 12:19:09.437713 [TestPropertyPatchImageURLAbsent] [rapid] draw ws: ""
+# 2026/12/26 12:19:09.437713 [TestPropertyPatchImageURLAbsent] [rapid] draw ws: ""
+# 2026/12/26 12:19:09.437742 [TestPropertyPatchImageURLAbsent] status 400 ({"message":"Invalid request body"}), 0 Update calls
+# body: "{\"name\":\"\",\"category\":\"\",\"wantToBuy\":true,\"sourceUrl\":{}}"
+# 
+v0.4.8#17829331175989928114
+0x0
+0x1
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x1
+0x1
+0x9867f1f40f739
+0x8
+0x0
+0x6b74f03291620
+0x4
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
