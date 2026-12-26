@@ -115,13 +115,11 @@ describe("変更の成功は全件を取り直さず、API の応答で一覧に
     expect(fetchStockItems).toHaveBeenCalledTimes(1);
   });
 
-  it("handleCreate（画像あり）: 画像の更新だけが失敗しても、作成した商品（画像なし）は加わり、失敗は呼び出し元に伝わる", async () => {
+  it("handleCreate（画像あり）: 画像の更新だけが失敗しても、作成した商品（画像なし）は加わり、投げずに mutationError に出す", async () => {
     const { result } = await renderLoaded();
     const created = item("new", "みりん", "2026-12-20T04:00:00Z");
     vi.mocked(createStockItem).mockResolvedValue(created);
-    vi.mocked(updateStockItem).mockRejectedValue(
-      new Error("画像の更新に失敗しました"),
-    );
+    vi.mocked(updateStockItem).mockRejectedValue(new Error("HTTP 500"));
 
     await act(async () => {
       await expect(
@@ -132,12 +130,60 @@ describe("変更の成功は全件を取り直さず、API の応答で一覧に
           "https://example.com/m.jpg",
           null,
         ),
-      ).rejects.toThrow("画像の更新に失敗しました");
+      ).resolves.toBeUndefined();
     });
 
     expect(result.current.items).toEqual([created, shoyu, miso, sato]);
+    expect(result.current.mutationError).toBe(
+      "商品は追加しましたが、画像を設定できませんでした",
+    );
+    expect(result.current.error).toBeNull();
     expect(fetchStockItems).toHaveBeenCalledTimes(1);
   });
+
+  it.each([
+    {
+      name: "画像なし",
+      imageUrl: null,
+      setup: () => {},
+    },
+    {
+      name: "画像の更新が成功",
+      imageUrl: "https://example.com/m.jpg",
+      setup: () =>
+        vi.mocked(updateStockItem).mockResolvedValue(
+          item("new", "みりん", "2026-12-20T04:00:00Z", {
+            imageUrl: "https://example.com/m.jpg",
+          }),
+        ),
+    },
+  ])(
+    "handleCreate（$name）: 出ている mutationError を消さない",
+    async ({ imageUrl, setup }) => {
+      const { result } = await renderLoaded();
+      const [, remove] = mutationCases;
+      remove.fail();
+      await remove.run(result);
+      expect(result.current.mutationError).toBe("削除できませんでした");
+      vi.mocked(createStockItem).mockResolvedValue(
+        item("new", "みりん", "2026-12-20T04:00:00Z"),
+      );
+      setup();
+
+      await act(async () => {
+        await result.current.handleCreate(
+          "みりん",
+          "調味料",
+          false,
+          imageUrl,
+          null,
+        );
+      });
+
+      expect(result.current.mutationError).toBe("削除できませんでした");
+      expect(result.current.items.map((i) => i.id)).toContain("new");
+    },
+  );
 
   it("handleSave: 応答の商品で同じ位置のカードが置き換わり、一覧は取り直さない", async () => {
     const { result } = await renderLoaded();

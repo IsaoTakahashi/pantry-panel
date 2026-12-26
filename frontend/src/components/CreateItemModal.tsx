@@ -73,7 +73,7 @@ export default function CreateItemModal({
               if (error.message.includes("409")) {
                 setError("その商品は登録済みです");
               } else {
-                setError(error.message || "エラーが発生しました");
+                setError("追加できませんでした");
               }
             });
         }}

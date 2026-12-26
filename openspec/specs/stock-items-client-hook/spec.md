@@ -61,7 +61,7 @@ TBD - created by syncing change frontend-best-practice. Update Purpose after arc
 - **THEN** 古い応答は `items`/`error` state に反映されない
 
 ### Requirement: 全 CRUD ハンドラがエラーを error state に反映する
-`handleToggleWantToBuy`, `handleConfirmDelete`, `handleImageSelect`, `handleRenameGroup`, `handleCreateNewGroup` は、API 呼び出しが失敗したときに `error` state を変えず、操作ごとのメッセージを `mutationError` state にセットする SHALL。メッセージは次のとおりとする: `handleToggleWantToBuy` は「買いたいの切り替えに失敗しました」、`handleConfirmDelete` は「削除できませんでした」、`handleImageSelect` は「画像を変更できませんでした」、`handleRenameGroup` は「グループ名を変更できませんでした」、`handleCreateNewGroup` は「グループを作成できませんでした」。これらのハンドラは成功時に `mutationError` を null に戻す MUST。`dismissMutationError` は `mutationError` を null に戻す MUST。`effectiveGroupId` が変わったら `mutationError` を null に戻す MUST。一覧の取得の成功は `mutationError` を変えない MUST。`handleCreate` と `handleSave` は失敗を `error` state にせず呼び出し元（作成モーダル・編集モーダル）へ投げる MUST。`handleSave` は成功時に `setError(null)` でエラーをクリアする MUST。
+`handleToggleWantToBuy`, `handleConfirmDelete`, `handleImageSelect`, `handleRenameGroup`, `handleCreateNewGroup` は、API 呼び出しが失敗したときに `error` state を変えず、操作ごとのメッセージを `mutationError` state にセットする SHALL。メッセージは次のとおりとする: `handleToggleWantToBuy` は「買いたいの切り替えに失敗しました」、`handleConfirmDelete` は「削除できませんでした」、`handleImageSelect` は「画像を変更できませんでした」、`handleRenameGroup` は「グループ名を変更できませんでした」、`handleCreateNewGroup` は「グループを作成できませんでした」。これらのハンドラは成功時に `mutationError` を null に戻す MUST。`dismissMutationError` は `mutationError` を null に戻す MUST。`effectiveGroupId` が変わったら `mutationError` を null に戻す MUST。一覧の取得の成功は `mutationError` を変えない MUST。`handleCreate` と `handleSave` は失敗を `error` state にせず呼び出し元（作成モーダル・編集モーダル）へ投げる MUST。ただし `handleCreate` で商品の作成が成功し、続く画像の更新だけが失敗したときは、投げずに `mutationError` に「商品は追加しましたが、画像を設定できませんでした」をセットする MUST。`handleSave` は成功時に `setError(null)` でエラーをクリアする MUST。
 
 #### Scenario: handleCreate が API エラーで error をセットする
 - **WHEN** `handleCreate` が呼ばれ、`createStockItem` が例外を投げる
@@ -150,7 +150,8 @@ TBD - created by syncing change frontend-best-practice. Update Purpose after arc
 #### Scenario: 画像付きの作成で画像の更新だけが失敗しても作成した商品は加わる
 - **WHEN** 画像付きで `handleCreate` を呼び、商品の作成は成功し、続く画像の更新が失敗する
 - **THEN** 作成された商品（画像なし）が `items` に加わる
-- **AND** 失敗は今までどおり呼び出し元に伝わる
+- **AND** `handleCreate` は例外を投げずに終わる（作成モーダルは閉じる）
+- **AND** `mutationError` に「商品は追加しましたが、画像を設定できませんでした」がセットされる
 
 ### Requirement: 古い一覧を表示中の変更は全件を取り直して反映する
 古い一覧を表示している間（「◯分前の在庫・更新中」の印が出ている間）に変更 API が成功した場合、`useStockItems` は今までどおり一覧を全件取り直し、その結果で `items` を置き換えて印を消す MUST。この取り直しは一覧の取得と同じ順序の基準に乗る MUST。

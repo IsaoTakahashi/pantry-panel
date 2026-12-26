@@ -38,6 +38,18 @@ const defaultProps = {
   onCreate: vi.fn(),
 };
 
+const failures: [string, unknown, RegExp | null][] = [
+  ["HTTP 500", new Error("HTTP 500"), /HTTP 500/],
+  ["Failed to fetch", new TypeError("Failed to fetch"), /Failed to fetch/],
+  [
+    "TimeoutError",
+    new DOMException("signal timed out", "TimeoutError"),
+    /signal timed out/,
+  ],
+  ["message が空", new Error(""), null],
+  ["Error でない値", undefined, null],
+];
+
 describe("CreateItemModal", () => {
   it("isOpen=falseのとき何も表示しない", () => {
     render(<CreateItemModal {...defaultProps} isOpen={false} />);
@@ -99,7 +111,37 @@ describe("CreateItemModal", () => {
     await waitFor(() => {
       expect(screen.getByText("その商品は登録済みです")).toBeInTheDocument();
     });
+    expect(screen.queryByText("追加できませんでした")).not.toBeInTheDocument();
   });
+
+  it.each(failures)(
+    "409 以外の失敗（%s）は「追加できませんでした」と表示し、閉じない",
+    async (_label, reason, original) => {
+      const user = userEvent.setup();
+      const onClose = vi.fn();
+      const onCreate = vi.fn().mockRejectedValue(reason);
+      render(
+        <CreateItemModal
+          {...defaultProps}
+          onClose={onClose}
+          onCreate={onCreate}
+        />,
+      );
+      await user.type(screen.getByLabelText("名前"), "醤油");
+      await user.click(screen.getByRole("button", { name: "追加" }));
+
+      expect(
+        await screen.findByText("追加できませんでした"),
+      ).toBeInTheDocument();
+      if (original)
+        expect(screen.queryByText(original)).not.toBeInTheDocument();
+      expect(
+        screen.queryByText("エラーが発生しました"),
+      ).not.toBeInTheDocument();
+      expect(onClose).not.toHaveBeenCalled();
+      expect(screen.getByLabelText("名前")).toBeInTheDocument();
+    },
+  );
 
   it("キャンセルボタンを押すと onClose が呼ばれる", async () => {
     const user = userEvent.setup();
