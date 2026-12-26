@@ -9,7 +9,7 @@
 ## 3. 検証
 
 - [x] 3.1 上書きを外す・Map から消す時点をずらす（成功時に `applyMutation` の前に消す、失敗時に消し忘れる）など、実装を一時的に壊して、テストが落ちることを確かめる（戻す）
-- [ ] 3.2 `npx biome check`・`npx tsc --noEmit`・`npm test` がローカルで通り、push 後に `gh pr checks --watch` で CI（e2e を含む）が通ることを確認する
+- [x] 3.2 `npx biome check`・`npx tsc --noEmit`・`npm test` がローカルで通り、push 後に `gh pr checks --watch` で CI（e2e を含む）が通ることを確認する
 
 ## 3.1 の結果（実装を一時的に壊して確かめた。すべて戻した）
 

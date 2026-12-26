@@ -194,6 +194,17 @@ The system SHALL provide a fixed list of categories for selection.
 - **AND** 保留中にトグルボタンを押しても、`PATCH /api/stock-items/:id` は追加で呼ばれない
 - **AND** 他の商品のトグルボタンと削除ボタンは、それぞれの wantToBuy に従い、保留の影響を受けない
 
+#### Scenario: 保留中に一覧の取り直しが届いても、押した後の値を保つ
+- **WHEN** ユーザーがトグルボタンをクリックし、`PATCH /api/stock-items/:id` の応答を待っている
+- **AND** その間に一覧の取り直し（Realtime の通知など）が届き、その一覧ではその商品の wantToBuy が押す前の値になっている
+- **THEN** その商品の wantToBuy と `aria-pressed` は押した後の値のまま変わらない
+- **AND** 取り直した一覧に含まれる他の商品の変更と、その商品の wantToBuy 以外のフィールドの変更は反映される
+- **AND** 取り直した一覧にその商品が含まれないときは、その商品は一覧から消える
+
+#### Scenario: PATCH の結果を反映したあとの取り直しは、そのまま反映する
+- **WHEN** 保留中の `PATCH /api/stock-items/:id` の結果を一覧に反映し終えたあとで（失敗なら押す前の値に戻したあとで）、一覧の取り直しが届く
+- **THEN** その商品の wantToBuy は取り直した一覧の値で置き換わる
+
 #### Scenario: PATCH が終わるとトグルボタンが有効に戻る
 - **WHEN** 保留中の `PATCH /api/stock-items/:id` の結果を一覧に反映し終える（成功なら API が返した値で置き換え、失敗なら押す前の値に戻す。古い一覧の表示中は全件の取り直しが終わるまで保留が続く）
 - **THEN** その商品のトグルボタンは aria-disabled でなくなる
