@@ -10,6 +10,7 @@ on:
       - 'tools/tla/**'
       - 'tools/auth-session/**'
       - 'tools/wanttobuy-delete/**'
+      - 'tools/stock-items-sync/**'
       - '.github/workflows/formal.yml'
       - '.mise.toml'
       - 'backend/handler/stock_item.go'
@@ -23,6 +24,7 @@ on:
       - 'frontend/src/app/login/page.tsx'
       - 'frontend/src/app/page.tsx'
       - 'frontend/src/app/stock-items/getInitialStockItems.ts'
+      - 'frontend/src/app/stock-items/stockItemsList.ts'
       - 'frontend/src/app/stock-items/StockItemsClient.tsx'
       - 'frontend/src/app/stock-items/useStockItems.ts'
       - 'frontend/src/components/AuthGuard.tsx'
@@ -33,6 +35,7 @@ on:
       - 'frontend/src/lib/sessionCookie.ts'
       - 'frontend/src/lib/sessionOutcome.ts'
       - 'frontend/src/lib/supabaseClient.ts'
+      - 'frontend/src/lib/useStockItemsRealtime.ts'
       - 'frontend/src/middleware.ts'
 
 permissions:
@@ -79,7 +82,7 @@ jobs:
           exit "$status"
 
       - name: Check wanttobuy-delete
-        # Runs even when the auth-session step failed, so both verdicts show.
+        # Runs even when the auth-session step failed, so every verdict shows.
         if: ${{ !cancelled() }}
         shell: bash
         run: |
@@ -89,6 +92,22 @@ jobs:
             sed -n '/^DRIFT/,$p' "$RUNNER_TEMP/check.log" | grep -E '^ {8}[^ ]' | grep -v 'Re-check' |
               while read -r file; do
                 echo "::warning file=${file%% *}::tools/wanttobuy-delete models this file and it changed; re-check the model, then run tools/tla/check.sh --rehash tools/wanttobuy-delete"
+              done
+            exit 0
+          fi
+          exit "$status"
+
+      - name: Check stock-items-sync
+        # Runs even when an earlier model's step failed, so every verdict shows.
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          status=0
+          tools/tla/check.sh tools/stock-items-sync | tee "$RUNNER_TEMP/check.log" || status=${PIPESTATUS[0]}
+          if [ "$status" = 2 ]; then
+            sed -n '/^DRIFT/,$p' "$RUNNER_TEMP/check.log" | grep -E '^ {8}[^ ]' | grep -v 'Re-check' |
+              while read -r file; do
+                echo "::warning file=${file%% *}::tools/stock-items-sync models this file and it changed; re-check the model, then run tools/tla/check.sh --rehash tools/stock-items-sync"
               done
             exit 0
           fi
