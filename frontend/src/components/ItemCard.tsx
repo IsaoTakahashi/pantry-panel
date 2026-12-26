@@ -8,6 +8,8 @@ type ItemCardProps = {
   onToggleWantToBuy: (item: StockItem) => void;
   onDelete: (item: StockItem) => void;
   onImageEdit: (item: StockItem) => void;
+  // 「買いたい」の PATCH の応答を待っている間は true。トグルは aria-disabled（フォーカスは保つ）、削除は disabled にする。
+  isTogglingWantToBuy?: boolean;
 };
 
 export default function ItemCard({
@@ -16,6 +18,7 @@ export default function ItemCard({
   onToggleWantToBuy,
   onDelete,
   onImageEdit,
+  isTogglingWantToBuy = false,
 }: ItemCardProps) {
   return (
     <article
@@ -66,19 +69,24 @@ export default function ItemCard({
         type="button"
         aria-label="want to buy"
         aria-pressed={item.wantToBuy}
+        aria-disabled={isTogglingWantToBuy}
         onClick={() => onToggleWantToBuy(item)}
-        className={
-          item.wantToBuy
-            ? "w-9 h-9 rounded-xl bg-transparent p-0 text-blue-500 hover:text-blue-600 inline-flex items-center justify-center"
-            : "w-9 h-9 rounded-xl bg-transparent p-0 text-gray-300 hover:text-gray-400 inline-flex items-center justify-center"
-        }
+        className={`w-9 h-9 rounded-xl bg-transparent p-0 inline-flex items-center justify-center ${
+          item.wantToBuy ? "text-blue-500" : "text-gray-300"
+        } ${
+          isTogglingWantToBuy
+            ? "cursor-wait"
+            : item.wantToBuy
+              ? "hover:text-blue-600"
+              : "hover:text-gray-400"
+        }`}
       >
         <MdShoppingCart aria-hidden size={28} />
       </button>
       <button
         type="button"
         aria-label="削除"
-        disabled={item.wantToBuy}
+        disabled={item.wantToBuy || isTogglingWantToBuy}
         className="w-9 h-9 rounded-xl bg-red-50 hover:bg-red-100 p-0 text-red-300 inline-flex items-center justify-center disabled:bg-slate-100 disabled:text-slate-200 disabled:cursor-not-allowed"
         onClick={() => onDelete(item)}
       >

@@ -38,10 +38,16 @@ async function setWantToBuy(
 ) {
   const article = page.getByRole("article", { name });
   const btn = article.getByRole("button", { name: "want to buy" });
+  // While a toggle PATCH is pending the button is aria-disabled, and a
+  // Realtime refetch that the server answered before the PATCH committed can
+  // briefly put the old value back into aria-pressed. Read and assert only
+  // after the PATCH has settled, so the value is the server's (#408).
+  await expect(btn).not.toHaveAttribute("aria-disabled", "true");
   const pressed = await btn.getAttribute("aria-pressed");
   const current = pressed === "true";
   if (current !== desired) {
     await btn.click();
+    await expect(btn).not.toHaveAttribute("aria-disabled", "true");
     await expect(btn).toHaveAttribute(
       "aria-pressed",
       desired ? "true" : "false",

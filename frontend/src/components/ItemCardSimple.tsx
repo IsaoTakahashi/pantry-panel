@@ -8,6 +8,8 @@ type ItemCardProps = {
   onToggleWantToBuy: (item: StockItem) => void;
   onDelete: (item: StockItem) => void;
   onImageEdit: (item: StockItem) => void;
+  // 「買いたい」の PATCH の応答を待っている間は true。トグルは aria-disabled（フォーカスは保つ）、削除は disabled にする。
+  isTogglingWantToBuy?: boolean;
 };
 
 export default function ItemCardSimple({
@@ -17,6 +19,7 @@ export default function ItemCardSimple({
   // biome-ignore lint/correctness/noUnusedFunctionParameters: シンプル表示では削除機能を提供しないため、onDelete は使用しないが props として受け取る設計（design.md 参照）
   onDelete,
   onImageEdit,
+  isTogglingWantToBuy = false,
 }: ItemCardProps) {
   return (
     <article
@@ -58,12 +61,17 @@ export default function ItemCardSimple({
         type="button"
         aria-label="want to buy"
         aria-pressed={item.wantToBuy}
+        aria-disabled={isTogglingWantToBuy}
         onClick={() => onToggleWantToBuy(item)}
-        className={
-          item.wantToBuy
-            ? "w-9 h-8 rounded-xl bg-transparent p-0 text-blue-500 hover:text-blue-600 inline-flex items-center justify-center"
-            : "w-9 h-8 rounded-xl bg-transparent p-0 text-gray-300 hover:text-gray-400 inline-flex items-center justify-center"
-        }
+        className={`w-9 h-8 rounded-xl bg-transparent p-0 inline-flex items-center justify-center ${
+          item.wantToBuy ? "text-blue-500" : "text-gray-300"
+        } ${
+          isTogglingWantToBuy
+            ? "cursor-wait"
+            : item.wantToBuy
+              ? "hover:text-blue-600"
+              : "hover:text-gray-400"
+        }`}
       >
         <MdShoppingCart aria-hidden size={24} />
       </button>

@@ -81,6 +81,7 @@ export default function StockItemsClient({
     confirmDeleteItem,
     handleCreate,
     handleSave,
+    pendingToggleIds,
     handleToggleWantToBuy,
     handleDelete,
     handleCancelDelete,
@@ -330,6 +331,7 @@ export default function StockItemsClient({
                           onEdit={handleOpenEdit}
                           onToggleWantToBuy={handleToggleWantToBuy}
                           onImageEdit={handleOpenImageEdit}
+                          isTogglingWantToBuy={pendingToggleIds.has(item.id)}
                         />
                       </m.div>
                     ))}
