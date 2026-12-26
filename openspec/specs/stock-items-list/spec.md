@@ -376,6 +376,11 @@ When a CRUD mutation (create / update / delete / image select / group rename / g
 - **WHEN** the user toggles wantToBuy on an item and the API succeeds
 - **THEN** the banner disappears
 
+#### Scenario: An update request that does not respond in 10 seconds fails
+- **WHEN** the client sends `PATCH /api/stock-items/:id` (want-to-buy toggle, edit, image change, or the image set right after creating an item) and no response arrives within 10 seconds
+- **THEN** the client aborts the request and treats it as a failure, the same as an API error
+- **AND** for the want-to-buy toggle, the item's wantToBuy is reverted, the banner 「買いたいの切り替えに失敗しました」 is displayed, the list is refetched, and the item's toggle and delete button become operable again
+
 ### Requirement: Delete confirmation uses in-app dialog
 The system SHALL use an in-app `ConfirmDialog` component for delete confirmation instead of `window.confirm`. The dialog MUST be dismissable and MUST require explicit confirmation before deletion proceeds.
 
