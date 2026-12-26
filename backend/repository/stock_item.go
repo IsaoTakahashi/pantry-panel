@@ -40,13 +40,8 @@ type UpdateParams struct {
 	Category  *string
 	WantToBuy *bool
 	ImageURL  *ImageURLUpdate
-	SourceURL *SourceURLUpdate
 }
 
 type ImageURLUpdate struct {
-	Value *string
-}
-
-type SourceURLUpdate struct {
 	Value *string
 }
