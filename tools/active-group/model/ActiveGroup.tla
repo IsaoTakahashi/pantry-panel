@@ -293,7 +293,8 @@ SessionLost ==
 \* Other tabs of the browser, which touch the modeled tabs only through the
 \* cookie / localStorage, the shared Supabase session and its broadcasts.
 \* Their applyGroups / switchGroup write some group (any group: their lists
-\* may be stale).
+\* may be stale), or clear the value (applyGroups with an empty list once
+\* the no-group fix lands; None covers that too).
 OtherWrite(g) ==
     /\ otherLeft > 0
     /\ otherLeft' = otherLeft - 1
@@ -531,7 +532,7 @@ Env ==
     \/ \E t \in Tabs : Reload(t) \/ SignOut(t) \/ (\E g \in Groups : Switch(t, g))
     \/ \E t \in Tabs, acc \in Accounts : SignIn(t, acc)
     \/ SessionLost
-    \/ \E g \in Groups : OtherWrite(g)
+    \/ \E g \in GrpOpt : OtherWrite(g)
     \/ OtherSignOut
     \/ \E acc \in Accounts : OtherSignIn(acc)
 

@@ -6,6 +6,8 @@
 # CurrentSkipMismatch); flip it to pass when that is fixed too. SavedConverges (#423) stays in
 # CurrentNoGroupSaved.
 Current	fail	NoWrongNoGroup
+# CurrentHolds: the code today, checking what holds for it (Current stops at its first violation).
+CurrentHolds	pass	TypeOK,NoStaleConfirmed,GroupConverges
 # CurrentFixed: the code today with the four known findings fixed (the targets of their fixes).
 # Every other mechanism holds.
 CurrentFixed	pass	TypeOK,NoStaleConfirmed,ConfirmedFailureShown,NoWrongNoGroup,GroupConverges,SavedConverges
