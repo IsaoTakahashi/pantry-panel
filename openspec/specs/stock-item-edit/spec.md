@@ -36,8 +36,9 @@ TBD - created by archiving change phase2-edit-item. Update Purpose after archive
 - **AND** モーダルは閉じない
 
 #### Scenario: その他のエラー
-- **WHEN** API がネットワークエラーまたは 500 系を返す
-- **THEN** モーダル内にエラーメッセージが表示される
+- **WHEN** API がネットワークエラー・500 系・409 以外のエラーを返す、または 10 秒以内に応答せず打ち切られる
+- **THEN** モーダル内に「保存できませんでした」のメッセージが表示される
+- **AND** ブラウザや API のエラーの文言（`HTTP 500`、`Failed to fetch`、`signal timed out` など）は表示されない
 - **AND** モーダルは閉じない
 
 ### Requirement: 編集モーダルのキャンセル

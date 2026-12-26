@@ -5,8 +5,8 @@
 
 ## 2. 検証
 
-- [ ] 2.1 実装を一時的に壊して（固定の文言を `error.message` に戻す、画像の失敗を投げ直す）、テストが落ちることを確かめる（戻す）
-- [ ] 2.2 `npx biome check`・`npx tsc --noEmit`・`npm test` がローカルで通り、push 後に `gh pr checks --watch` で CI（e2e を含む）が通ることを確認する。e2e にモーダルのエラー文言を見ているものがないか確かめる
+- [x] 2.1 実装を一時的に壊して（固定の文言を `error.message` に戻す、画像の失敗を投げ直す）、テストが落ちることを確かめる（戻す）
+- [x] 2.2 `npx biome check`・`npx tsc --noEmit`・`npm test` がローカルで通り、push 後に `gh pr checks --watch` で CI（e2e を含む）が通ることを確認する。e2e にモーダルのエラー文言を見ているものがないか確かめる
 
 ### 2.1 の結果
 
