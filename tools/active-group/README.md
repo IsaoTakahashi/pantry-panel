@@ -9,13 +9,23 @@
 3. 別のグループの SSR の一覧を、取り直さずに出し続ける（`CurrentSkipMismatch`）
 4. 所属が無くなっても cookie と localStorage に古い ID が残る（`CurrentNoGroupSaved`）
 
-`Current` はすべての不変条件を検査し、1 と 2 のどちらかで `NoWrongNoGroup` が破れる。1〜4 は、他の発見を直した設定で 1 つずつ破れることを確かめている。4 つとも直した `CurrentFixed` では、ほかの仕組み（先行取得の失敗の抑制と再試行、所属の未確定、連番、`SIGNED_OUT` の消去、トークン更新による取り直し）がすべての性質を満たす。今のコードのまま性質を 1 つずつ検査すると、`NoStaleConfirmed` と `GroupConverges` は成り立ち、`ConfirmedFailureShown` は 3 の手順、`SavedConverges` は 4 の手順で破れる。4 つの発見のほかに反例は無い。
+`Current` はすべての不変条件を検査し、1 と 2 のどちらかで `NoWrongNoGroup` が破れる。1〜4 は、他の発見を直した設定で 1 つずつ破れることを確かめている。4 つとも直した `CurrentFixed` では、ほかの仕組み（先行取得の失敗の抑制と再試行、所属の未確定、連番、`SIGNED_OUT` の消去、トークン更新による取り直し）がすべての性質を満たす。`Current` は最初の破れで止まるので、ほかの性質は別の設定で確かめている。同じ定数の `CurrentHolds` では `NoStaleConfirmed` と `GroupConverges` が成り立つ（CI でも回す）。`ConfirmedFailureShown` は 3 の手順で、`SavedConverges` は 4 の手順で破れる（`CurrentSkipMismatch`、`CurrentNoGroupSaved`。`Current` の定数のまま性質を 1 つだけ検査しても、同じ発見で破れる。下の「今のコードで性質を 1 つずつ検査する」）。4 つの発見のほかに反例は無い。
 
 発見を直したら、モデルの定数を直したあとの値（FALSE）にし、`expect.tsv` の該当する行を pass に変える。1 と 2 を直すと `Current` は 3 の `ConfirmedFailureShown` で破れるようになるので、`Current` の行を fail on `ConfirmedFailureShown` に変え、3 も直したら pass にする。`SavedConverges` は時相の性質で、fail を期待する設定には 1 つしか書けないため、`Current` には入れず `CurrentNoGroupSaved` で見る。4 を直したら、`Current.cfg` に `SavedConverges` を足す。
 
 ```sh
 tools/tla/check.sh tools/active-group            # 全設定を検査し、expect.tsv と照合する
 tools/tla/check.sh --rehash tools/active-group   # 実装と照合し直したあと、covered.tsv のハッシュを更新する
+```
+
+今のコードで性質を 1 つずつ検査するときは、`Current.cfg` の `INVARIANTS` を検査したい性質だけに置き換えて回す（時相の性質なら `PROPERTIES` にする）。
+
+```sh
+d=$(mktemp -d) && cp tools/active-group/model/ActiveGroup.tla "$d/" &&
+  sed '/^INVARIANTS/,/^CHECK_DEADLOCK/c\INVARIANTS\n    ConfirmedFailureShown\nCHECK_DEADLOCK FALSE' \
+    tools/active-group/model/Current.cfg >"$d/One.cfg" &&
+  mise exec java -- java -XX:+UseParallelGC -cp ~/.cache/pantry-panel-tla/tla2tools-1.7.4.jar tlc2.TLC \
+    -workers auto -cleanup -metadir "$d/states" -config "$d/One.cfg" "$d/ActiveGroup.tla"
 ```
 
 終了コードは 0（期待どおり）、1（判定が期待と違う）、2（判定は期待どおりだが、covered.tsv の実装ファイルが変わった）、3（検査を実行できない）。2 が出たら、変わったファイルを下の対応表と見比べ、モデルを直すか、直す必要がないと確かめてから `--rehash` する。
@@ -44,6 +54,7 @@ design.md D4 からの変更:
 | 設定 | 4 つの発見 | 他の変更 | 期待 |
 |------|-----------|---------|------|
 | `Current` | 今のコード | なし | fail（`NoWrongNoGroup`、既知の発見 1・2。不変条件はすべて検査する） |
+| `CurrentHolds` | 今のコード | なし | pass（`TypeOK`、`NoStaleConfirmed`、`GroupConverges`。`Current` で破れない性質） |
 | `CurrentFixed` | 4 つとも直す | なし | pass（全性質） |
 | `CurrentReloginPush` | 1 だけ今のコード | なし | fail（`NoWrongNoGroup`、既知の発見 1） |
 | `CurrentOfflinePush` | 2 だけ今のコード | なし | fail（`NoWrongNoGroup`、既知の発見 2） |
@@ -55,12 +66,12 @@ design.md D4 からの変更:
 
 上限はどの設定も同じで、認証の事象 2（サインアウト・サインイン・セッション喪失）、所属の変更 1（脱退・参加・削除）、再読み込み 1、グループの切り替え 1、他タブの cookie の書き込み 1、通信の失敗 1。初めの所属は a = {g1}、b = {g2}、ブラウザのセッションは a、cookie は {無し, g1, g2} のどれか。
 
-状態数と時間は、手元の 10 コアで `CurrentFixed` が 290,572 状態（liveness 込みで 9〜18 秒）。fail の設定は最初の破れで止まり、どれも数千〜数万状態で 1〜4 秒。
+状態数と時間は、手元の 10 コアで `CurrentFixed` が 316,364 状態、`CurrentHolds` が 320,519 状態（どちらも liveness 込みで 9〜18 秒）。fail の設定は最初の破れで止まり、どれも数千〜十数万状態で 1〜4 秒。
 
 ## モデルの形
 
-- **完全にモデル化するタブは 1 つ**（`Tabs = {t1}`）。ブラウザの他のタブは環境で、モデル化したタブには共有の値（cookie と localStorage、Supabase のセッション）とブロードキャストのイベントを通してしか影響しない。他のタブは次のことをする：cookie と localStorage に任意のグループを書く（`OtherWrite`。他のタブの `applyGroups` や `switchGroup`。一覧が古いこともあるので任意のグループ）、サインアウトする（`OtherSignOut`。cookie と localStorage を消し、`SIGNED_OUT` を送る）、サインインする（`OtherSignIn`。そのページの読み込みが `SIGNED_IN` を送る）。2 つのタブを完全にモデル化すると、状態数が CI で回せない大きさになる（下の「上限を広げた検査」）
-- **React の描画**：1 回の commit を `Commit` の 1 ステップにした。順序は `AuthGuard` の effect（子なので先）→ メインの取得 effect → 再試行の effect。effect は依存配列が前回の実行から変わったときだけ動く（`effKey`、`retryKey` に前回の依存の値を持つ）。タブのコールバック（応答・認証イベント・クリック）は、前の描画の effect が終わってから動く（`~Pending(t)`）。React は新しい更新を描画する前に前の commit の passive effect を流すので、コールバックが読む ref（`effectiveGroupIdRef`、`isGroupConfirmedRef`）は直前の描画の値になる
+- **完全にモデル化するタブは 1 つ**（`Tabs = {t1}`）。ブラウザの他のタブは環境で、モデル化したタブには共有の値（cookie と localStorage、Supabase のセッション）とブロードキャストのイベントを通してしか影響しない。他のタブは次のことをする：cookie と localStorage に任意のグループを書くか、消す（`OtherWrite`。他のタブの `applyGroups` や `switchGroup`。一覧が古いこともあるので任意のグループにした。所属が無いときに `applyGroups` が消す場合（発見 4 を直したあと）も含めて、無しも書く）、サインアウトする（`OtherSignOut`。cookie と localStorage を消し、`SIGNED_OUT` を送る）、サインインする（`OtherSignIn`。そのページの読み込みが `SIGNED_IN` を送る）。2 つのタブを完全にモデル化すると、状態数が CI で回せない大きさになる（下の「上限を広げた検査」）
+- **React の描画**：1 回の commit を `Commit` の 1 ステップにした。順序は `AuthGuard` の effect（子なので先）→ メインの取得 effect → 再試行の effect。effect は依存配列が前回の実行から変わったときだけ動く（`effKey`、`retryKey` に前回の依存の値を持つ）。タブのコールバック（応答・認証イベント・クリック）は、前の描画の effect が終わってから動くことにした（`~Pending(t)`）。これは React の保証ではない。React が保証するのは、passive effect を次の更新の描画より前に流すことで、ネットワークの応答などのコールバックより前に流すことではない。それでも結果は変わらない。コールバックが読む ref（`effectiveGroupIdRef`、`isGroupConfirmedRef`）は描画中に代入する（`useStockItems.ts` 155、189 行目）ので、effect が流れる前にコールバックが動いても、読む値は直前の描画のものになる。モデルのコピーで `SRespond` と `RtSubscribed` から `~Pending(t)` を外しても、`CurrentFixed` の性質はすべて成り立った（379,491 状態）。`~Pending(t)` は状態数を抑えるための制約として残している
 - **cookie と localStorage は 1 つの値**（`saved`）：`applyGroups`、`switchGroup`、`signOut` は両方を一緒に書くか消す。読むときは cookie ?? localStorage
 
 ## action と実装の対応
@@ -102,39 +113,43 @@ design.md D4 からの変更:
 
 ## 抽象化の前提
 
-- **他のタブは環境**：上の「モデルの形」。他のタブの書き込みは任意のグループにしたので、実際より広い。広めにしても反例が狭まることはない
+- **他のタブは環境**：上の「モデルの形」。他のタブの書き込みは任意のグループか無しにしたので、実際より広い。広めにしても反例が狭まることはない
 - **取得は今のセッションのもの**：`loadGroups` は `SIGNED_OUT` と `signOut` で連番を進め（282、453 行目）、`SIGNED_IN` は新しい取得で連番を進める（182 行目）。メインの取得は `hasAccessToken` が変わると cleanup で取り消され、その commit はタブが応答を処理する前に済む。そのため取得がセッションの変化より長く残ることはなく、モデルは取得にアカウントを持たない。逆に言えば、連番による破棄はモデルの前提で、壊れても検査では気づけない
-- **トークン更新**：`TOKEN_REFRESHED` は回数の上限なしで、弱公平にした。確定したタブは、サーバー側で所属が変わっても、次にトークンが変わるまで所属を取り直さない（確定後の 403 は `error` を出すだけで `refreshGroup` を呼ばない、357〜358 行目）。`GroupConverges` はこの取り直しに頼っている。取り直すのは、アクセストークンの寿命（2026-12 時点の設定で 48 時間）の半分を過ぎてから画面が表示に戻ったとき（スライディング更新、`tokenRefresh.ts`）か、期限の直前（auth-js の自動更新）なので、遅れは最大で 1〜2 日になる。`Rotate` を外すと、脱退したグループに確定したまま 403 のエラーを出し続け、`GroupConverges` が破れる（下の「pass が自明でないこと」）
+- **トークン更新**：`TOKEN_REFRESHED` は回数の上限なしで、弱公平にした。確定したタブは、サーバー側で所属が変わっても、次にトークンが変わるまで所属を取り直さない。脱退のあとに在庫の取得が起きるとは限らず（取得はグループかトークンが変わったときに動く）、起きても確定後の 403 は `error` を出すだけで `refreshGroup` を呼ばない（357〜358 行目）。`GroupConverges` はトークン更新による取り直しに頼っている。取り直すのは、アクセストークンの寿命（2026-12 時点の設定で 48 時間）の半分を過ぎてから画面が表示に戻ったとき（スライディング更新、`tokenRefresh.ts`）か、期限の直前（auth-js の自動更新）なので、遅れは最大で 1〜2 日になる。`Rotate` を外すと、脱退したグループに確定したまま 403 のエラーを出し続け、`GroupConverges` が破れる（下の「pass が自明でないこと」）
+- **`Rotate` は所属の取得が残っていないときだけ**：`Rotate` の条件に `gReq[t] = None` を入れた。この条件が無いと、`Rotate` が所属の取得を取り消して発行し直すことを繰り返し、`GRespond` がいつまでも来ない無限の手順が弱公平のもとでも残る。モデルのコピーで条件を外すと、不変条件は成り立ったまま、`CurrentFixed` の時相の性質が破れた（`GRead` と `Rotate` の繰り返し）。実際のトークン更新は数十時間に 1 回で、所属の取得が答えるより先に何度も来ることはないので、この条件で現実の手順は減らない
+- **別のアカウントの `SIGNED_IN` より先に `SIGNED_OUT` が届く**：モデルでは、ブラウザのセッションが別のアカウントに変わるのはサインアウトかセッションの喪失のあとで、どちらも `SIGNED_OUT` を送るので、タブには `SIGNED_OUT` が先に届く。この前提は破れうる。SSR の在庫の取得が期限内のトークンで 401 になると、`getInitialStockItems.ts` は `/auth/clear-session` へ移して（95 行目）認証の cookie を失効させるが、ブロードキャストは送らない。auth-js は、保存領域が空になっていると `_recoverAndRefresh` や自動更新の tick で何も送らずに戻る。そのため他のタブが a のセッションと a のグループを持ったまま、b の `SIGNED_IN` を受けることがある。レビューで、何も送らずにセッションを消す環境の action（`SilentLost`）を足したところ、`CurrentFixed` で `NoStaleConfirmed` が破れた。認証のセッションの扱い（`tools/auth-session` の領域）なので、このモデルの範囲外とし、CI のモデルには入れていない。発見の候補として記録するだけで、Issue にはしていない。コードで直すなら、ユーザー ID が変わったときに `acceptSession` が `group`・`groups` を消す案がある
 - **ブロードキャストの `SIGNED_IN` で同じトークンのもの**：他のタブの読み込みは同じトークンの `SIGNED_IN` を送るが、`loadedTokenRef` で重複を捨てる。所属が未確定のときは `loadedTokenRef` が null なので取り直すが、online の取り直しと同じ働きなので入れていない
 - **通信の失敗は 1 回**：所属の取得、在庫の取得、Realtime の初回取得のどれか 1 回。liveness が意味を持つよう、失敗は有限回にした
 - **Realtime**：マウントごとの最初の SUBSCRIBED だけを入れた。再接続と postgres_changes の通知は `tools/stock-items-sync` が扱う。どちらも失敗を握りつぶし、エラーを出さないので、入れても `ConfirmedFailureShown` を破る手順は増えない（直す手順が増えるだけ）
 - **入れていないもの**（design.md の Non-Goals）：在庫の取得の応答順序（`tools/stock-items-sync`）、トークンの期限切れと `sessionUnconfirmed`（`tools/auth-session`）、保存済み HTML（Service Worker、`staleActiveRef` の経路）、グループの作成・改名、変更（作成・保存・切り替えなど）の 403、cookie の移行 effect（128〜133 行目）
-- **`/no-group` から戻らない**：`/no-group` に移ったあと所属ができても、グループの作成（`no-group/page.tsx` 15〜28 行目）のほかに `/stock-items` へ戻る処理は無い。収束の性質は `group` の値だけを見て、ページは見ない。正しく移ったあと別の端末で参加した場合に戻れないのは、招待リンクを踏めばその画面へ移るので、この検査の範囲外とした。誤って移ることは `NoWrongNoGroup` で見る
+- **`/no-group` から戻らない、招待の承認は入れていない**：`/no-group` に移ったあと所属ができても、グループの作成（`no-group/page.tsx` 15〜28 行目）のほかに `/stock-items` へ戻る処理は無い。収束の性質は `group` の値だけを見て、ページは見ない。誤って移ることは `NoWrongNoGroup` で見る。招待の承認（`join/page.tsx`）はモデルに入れていない。33〜38 行目は `acceptInvitation` のあと `refreshGroup` を呼ばずに `/stock-items` へ移るので、所属の無かったユーザーは `AuthGuard` に `/no-group` へ移され、所属のあったユーザーにはトークン更新まで新しいグループが出ないおそれがある。確かめていない（発見の候補として記録するだけで、Issue にはしていない）
 
 ## 反例
 
-`check.sh` は TLC のログを一時ディレクトリに残し、最後の行に場所を出す。`<設定>.log` の `State N:` が反例の各手順。下の手順は、TLC の出力から `effKey` などの記録用の値を省いたもの。1 と 2 は、所属のあるアカウントで破れることを示すため、一時的な不変条件（押し出したタブのアカウントに所属がある）で出し直した。
+`check.sh` は TLC のログを一時ディレクトリに残し、最後の行に場所を出す。`<設定>.log` の `State N:` が反例の各手順。TLC は worker を複数使うと、実行ごとに違う反例を出すことがある（`check.sh` は `-workers auto`）。下の手順は反例の一例で、`-workers 1` で出したもの（不変条件の反例は幅優先の最短の手順になる）。TLC の出力から `effKey` などの記録用の値を省いた。1 と 2 は、所属のあるアカウントで破れることを示すため、一時的な不変条件（押し出したタブのアカウントに所属がある）で出し直した。
 
 ### 1. 再ログインで `/no-group` へ移る（`CurrentReloginPush`、既知の発見 #422）
 
 ```
-初め: ブラウザのセッション a、タブは読み込み中、cookie = g2、所属 a = {g1}, b = {g2}
-  Leave          a が g1 から抜ける（この手順には関係しない）
+初め: ブラウザのセッション a、タブは読み込み中、cookie も localStorage も無し、所属 a = {g1}, b = {g2}
   SessionLost    セッションが消え、SIGNED_OUT がタブに届く予定
-  Boot           getSession() はセッションなし。loading = false（AuthContext.tsx 251 行目）
-  OtherSignIn    別のタブで b がサインイン。SIGNED_IN(b) がタブに届く予定
-  Deliver        acceptSession: session = b、loadGroups を発行。loading は false のまま（216〜220 行目）
+  Commit         マウント時の effect。トークンが無いので取得しない
+  Boot           getSession() はセッションなし。loading = false（AuthContext.tsx 251 行目）。届く予定だった SIGNED_OUT は起動前のものなので捨てる
+  OtherSignIn    別のタブで a がサインインし直す。SIGNED_IN(a) がタブに届く予定
+  Deliver        acceptSession: session = a、loadGroups を発行。loading は false のまま（216〜220 行目）
   Commit         AuthGuard: !loading、未確定でない、session && !group → /no-group（AuthGuard.tsx 27〜30 行目）
 ```
 
-`SIGNED_IN` が、`loading` がすでに false のタブ（起動時にセッションが無かったタブ、または `SIGNED_OUT`（286 行目）を受けたタブ）に届くと、`acceptSession` は `loading` を戻さない（戻すのは `sessionUnconfirmed` のときだけ）。所属の応答の前の描画で `session && !group` になり、`AuthGuard` が `/no-group` へ移す。b には g2 があるのに「グループに所属していません」が出て、戻る処理が無い。よくある手順は、2 つのタブを開いたまま一方でサインアウトし、同じかまたは別のアカウントでサインインし直すこと。もう一方のタブが `/no-group` へ移る。ログイン画面（`login/page.tsx`）のタブでは、`!loading && session` で先に `/stock-items` へ移り、同じことが起きる。
+`SIGNED_IN` が、`loading` がすでに false のタブ（起動時にセッションが無かったタブ、または `SIGNED_OUT`（286 行目）を受けたタブ）に届くと、`acceptSession` は `loading` を戻さない（戻すのは `sessionUnconfirmed` のときだけ）。所属の応答の前の描画で `session && !group` になり、`AuthGuard` が `/no-group` へ移す。a には g1 があるのに「グループに所属していません」が出て、戻る処理が無い。よくある手順は、2 つのタブを開いたまま一方でサインアウトし、同じかまたは別のアカウントでサインインし直すこと。もう一方のタブが `/no-group` へ移る。ログイン画面（`login/page.tsx`）のタブでは、`!loading && session` で先に `/stock-items` へ移り、同じことが起きる。
 
 ### 2. 推測なしで所属の取得が失敗すると `/no-group` へ移る（`CurrentOfflinePush`、既知の発見 #422）
 
 ```
 初め: ブラウザのセッション a、cookie も localStorage も無し、所属 a = {g1}
+  Commit         マウント時の effect。トークンが無いので取得しない
   Boot           session = a、loadGroups を発行
   GRead          /api/groups/me が通信の失敗（5xx・圏外）
+  Commit         session が入った描画。推測のグループが無いので在庫は取りにいかない
   GRespond       推測が無いので未確定にせず applyGroups([])（AuthContext.tsx 195〜202 行目）。loading = false
   Commit         AuthGuard: session && !group → /no-group
 ```
@@ -164,14 +179,18 @@ StockItemsClient がマウントされたときの SSR の一覧は、その時�
 
 ```
 初め: ブラウザのセッション a、cookie 無し、所属 a = {g1}, b = {g2}
-  Leave          b が g2 から抜ける            所属 b = {}
   SessionLost    セッションが消える（cookie と localStorage は残る）
-  Reload         /login
-  OtherSignIn    別のタブで b がサインイン
-  OtherWrite     別のタブが cookie を g1 にする
-  Boot, GRead, GRespond  所属 {}。applyGroups([]) は group = null で、cookie と localStorage に触らない
-  Commit ×2      /stock-items へ、そこから /no-group へ（正しい）
-  （以後、トークン更新で取り直しても同じ）  b のセッションで cookie = g1 のまま
+  OtherWrite     別のタブが cookie を g2 にする
+  Leave          a が g1 から抜ける            所属 a = {}
+  OtherSignIn    別のタブで a がサインインし直す
+  Reload         再読み込み。SSR は cookie の g2 を initialGroupId にする
+  Commit         マウント時の effect。トークンが無いので取得しない
+  Boot           session = a、loadGroups を発行
+  Commit         推測の g2 で先行取得
+  SRead          在庫の取得が通信の失敗（この手順には関係しない）
+  GRead, GRespond  所属 {}。applyGroups([]) は group = null で、cookie と localStorage に触らない
+  Commit         /no-group へ（正しい）
+  （以後、トークン更新で取り直しても同じ）  a のセッションで cookie = g2 のまま
 ```
 
 `applyGroups` は、選んだグループがあるときだけ cookie と localStorage に書く（170〜173 行目）。所属が無いと、前のアカウントのグループや抜けたグループの ID が残り、次の読み込みで推測に使われる（SSR の取得と先行取得が 403 になり、所属を取り直す）。影響は小さいが、spec の「所属グループのどれかか未設定になる」に反する。TLC の反例は他のタブの書き込みを使うが、a で g1 に確定したあと `SessionLost` で cookie が残り、所属の無い b でサインインする手順でも同じになる。
@@ -180,7 +199,6 @@ StockItemsClient がマウントされたときの SSR の一覧は、その時�
 
 ```
 初め: ブラウザのセッション a、cookie = g1（SSR の一覧は無し）
-  Join           b が g1 に入る（この手順には関係しない）
   Commit         マウント時の effect。トークンが無いので取得しない
   RtSubscribed   SUBSCRIBED の取り直し。トークンがまだ無く 401 で、握りつぶす
   Boot           session = a、loadGroups を発行
@@ -201,10 +219,12 @@ StockItemsClient がマウントされたときの SSR の一覧は、その時�
 初め: ブラウザのセッション a、cookie = g1（SSR の一覧は無し）
   Commit         マウント時の effect。トークンが無いので取得しない
   RtSubscribed   SUBSCRIBED の取り直し。トークンがまだ無く 401 で、握りつぶす
-  Boot, Commit   session = a。推測の g1 で先行取得（開始時は未確定）
-  GRead, SRead   所属 {g1} を読む。在庫の取得は通信の失敗
+  Boot           session = a、loadGroups を発行
+  GRead          所属 {g1} を読む
+  Commit         推測の g1 で先行取得（開始時は未確定）
   GRespond       group = g1
   Commit         再試行の effect: speculativeFailureRef はまだ空なので何もしない
+  SRead          在庫の取得が通信の失敗
   SRespond       開始時の「未確定」を読み、見せずに記録だけする
 落ち着いた状態: group = g1、一覧なし、エラーなし
 ```
@@ -214,9 +234,11 @@ StockItemsClient がマウントされたときの SSR の一覧は、その時�
 ### NoUnconfirmed
 
 ```
-初め: ブラウザのセッション a、cookie = g2（推測あり）、所属 a = {g1}
-  Boot, Commit   推測の g2 で先行取得
+初め: ブラウザのセッション a、cookie = g1（推測あり）、所属 a = {g1}
+  Commit         マウント時の effect。トークンが無いので取得しない
+  Boot           session = a、loadGroups を発行
   GRead          /api/groups/me が通信の失敗
+  Commit         推測の g1 で先行取得
   GRespond       失敗を applyGroups([]) にする（#367 より前）
   Commit         AuthGuard: /no-group
 ```
@@ -261,7 +283,7 @@ StockItemsClient がマウントされたときの SSR の一覧は、その時�
 
 ## 上限を広げた検査
 
-完全にモデル化するタブを 2 つにした `CurrentFixed`（`Tabs = {t1, t2}` に他タブの環境も残す）を、タブの対称性（`SYMMETRY TabSym`）を付けて不変条件だけ手元で回し、pass した（147,796,522 状態、手元の 10 コアで 19 分）。2 つのタブが互いの cookie の書き込みと認証イベントを通して影響し合っても、1 つのタブと他タブの環境では見えない反例は無い。対称性は不変条件だけに使える（liveness では使えない）。時間がかかるので CI では回さない。
+完全にモデル化するタブを 2 つにした `CurrentFixed`（`Tabs = {t1, t2}` に他タブの環境も残す）を、タブの対称性（`SYMMETRY TabSym`）を付けて不変条件だけ手元で回し、pass した（他のタブの書き込みに無しを足したあとで 166,560,584 状態、手元の 10 コアで 20 分）。2 つのタブが互いの cookie の書き込みと認証イベントを通して影響し合っても、1 つのタブと他タブの環境では見えない反例は無い。対称性は不変条件だけに使える（liveness では使えない）。時間がかかるので CI では回さない。
 
 ```sh
 d=$(mktemp -d) && cp tools/active-group/model/ActiveGroup.tla "$d/" &&
@@ -274,4 +296,4 @@ d=$(mktemp -d) && cp tools/active-group/model/ActiveGroup.tla "$d/" &&
 ## 性質の範囲外の挙動
 
 - **トークン更新でタブのグループが切り替わる**：`applyGroups` は cookie ?? localStorage を優先して選ぶ（159〜163 行目）。別のタブで切り替えたあと、このタブで `TOKEN_REFRESHED` が来て所属を取り直すと、このタブも cookie のグループに移る。タブごとに違うグループを見ている場合、トークンの更新のたびに揃う
-- **確定後の 403 は所属を取り直さない**：脱退したグループに確定しているタブは、在庫の取得が 403 になってもエラーを出すだけで、トークンが変わるまで同じグループのまま（上の「トークン更新」）。発見の候補として記録するだけで、Issue にはしていない
+- **確定したタブは脱退したグループに残る**：脱退したグループに確定しているタブは、トークンが変わるか再読み込みするまで同じグループのまま（上の「トークン更新」）。確定後の在庫の取得の 403 で `refreshGroup` を呼ぶようにしても、`GroupConverges` は破れたままになる。脱退のあとに在庫の取得が起きるとは限らないため。実際の見え方は、古い一覧が何の印もなく残り、Realtime は RLS で通知が届かなくなり、変更（作成・保存など）の 403 は `mutationError` を出すだけになる（`onAccessDenied` を呼ぶのは `useStockItems.ts` 261 行目と 368 行目だけ）。直す案は、変更の 403 でも `refreshGroup` を呼ぶこと。発見の候補として記録するだけで、Issue にはしていない
