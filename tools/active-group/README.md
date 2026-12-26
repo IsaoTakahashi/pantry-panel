@@ -9,7 +9,9 @@
 3. 別のグループの SSR の一覧を、取り直さずに出し続ける（`CurrentSkipMismatch`）
 4. 所属が無くなっても cookie と localStorage に古い ID が残る（`CurrentNoGroupSaved`）
 
-`Current` は 1 と 2 のどちらかで `NoWrongNoGroup` が破れる。3 と 4 は、他の発見を直した設定で 1 つずつ破れることを確かめている。4 つとも直した `CurrentFixed` では、ほかの仕組み（先行取得の失敗の抑制と再試行、所属の未確定、連番、`SIGNED_OUT` の消去、トークン更新による取り直し）がすべての性質を満たす。発見を直したら、`expect.tsv` の該当する行を pass に変え、モデルの定数を直したあとの値にする。
+`Current` はすべての不変条件を検査し、1 と 2 のどちらかで `NoWrongNoGroup` が破れる。1〜4 は、他の発見を直した設定で 1 つずつ破れることを確かめている。4 つとも直した `CurrentFixed` では、ほかの仕組み（先行取得の失敗の抑制と再試行、所属の未確定、連番、`SIGNED_OUT` の消去、トークン更新による取り直し）がすべての性質を満たす。今のコードのまま性質を 1 つずつ検査すると、`NoStaleConfirmed` と `GroupConverges` は成り立ち、`ConfirmedFailureShown` は 3 の手順、`SavedConverges` は 4 の手順で破れる。4 つの発見のほかに反例は無い。
+
+発見を直したら、モデルの定数を直したあとの値（FALSE）にし、`expect.tsv` の該当する行を pass に変える。1 と 2 を直すと `Current` は 3 の `ConfirmedFailureShown` で破れるようになるので、`Current` の行を fail on `ConfirmedFailureShown` に変え、3 も直したら pass にする。`SavedConverges` は時相の性質で、fail を期待する設定には 1 つしか書けないため、`Current` には入れず `CurrentNoGroupSaved` で見る。4 を直したら、`Current.cfg` に `SavedConverges` を足す。
 
 ```sh
 tools/tla/check.sh tools/active-group            # 全設定を検査し、expect.tsv と照合する
@@ -41,7 +43,7 @@ design.md D4 からの変更:
 
 | 設定 | 4 つの発見 | 他の変更 | 期待 |
 |------|-----------|---------|------|
-| `Current` | 今のコード | なし | fail（`NoWrongNoGroup`、既知の発見 1・2） |
+| `Current` | 今のコード | なし | fail（`NoWrongNoGroup`、既知の発見 1・2。不変条件はすべて検査する） |
 | `CurrentFixed` | 4 つとも直す | なし | pass（全性質） |
 | `CurrentReloginPush` | 1 だけ今のコード | なし | fail（`NoWrongNoGroup`、既知の発見 1） |
 | `CurrentOfflinePush` | 2 だけ今のコード | なし | fail（`NoWrongNoGroup`、既知の発見 2） |
@@ -53,7 +55,7 @@ design.md D4 からの変更:
 
 上限はどの設定も同じで、認証の事象 2（サインアウト・サインイン・セッション喪失）、所属の変更 1（脱退・参加・削除）、再読み込み 1、グループの切り替え 1、他タブの cookie の書き込み 1、通信の失敗 1。初めの所属は a = {g1}、b = {g2}、ブラウザのセッションは a、cookie は {無し, g1, g2} のどれか。
 
-状態数と時間は、手元の 10 コアで `CurrentFixed` が 290,572 状態（liveness 込みで 9 秒）。fail の設定は最初の破れで止まり、どれも数千〜数万状態で 1〜4 秒。
+状態数と時間は、手元の 10 コアで `CurrentFixed` が 290,572 状態（liveness 込みで 9〜18 秒）。fail の設定は最初の破れで止まり、どれも数千〜数万状態で 1〜4 秒。
 
 ## モデルの形
 
@@ -102,7 +104,7 @@ design.md D4 からの変更:
 
 - **他のタブは環境**：上の「モデルの形」。他のタブの書き込みは任意のグループにしたので、実際より広い。広めにしても反例が狭まることはない
 - **取得は今のセッションのもの**：`loadGroups` は `SIGNED_OUT` と `signOut` で連番を進め（282、453 行目）、`SIGNED_IN` は新しい取得で連番を進める（182 行目）。メインの取得は `hasAccessToken` が変わると cleanup で取り消され、その commit はタブが応答を処理する前に済む。そのため取得がセッションの変化より長く残ることはなく、モデルは取得にアカウントを持たない。逆に言えば、連番による破棄はモデルの前提で、壊れても検査では気づけない
-- **トークン更新**：`TOKEN_REFRESHED` は回数の上限なしで、弱公平にした。確定したタブは、サーバー側で所属が変わっても、次にトークンが変わるまで所属を取り直さない（確定後の 403 は `error` を出すだけで `refreshGroup` を呼ばない、357〜358 行目）。`GroupConverges` はこの取り直しに頼っていて、遅れはアクセストークンの寿命の半分ほど（スライディング更新）。`Rotate` を外すと、脱退したグループに確定したまま 403 のエラーを出し続け、`GroupConverges` が破れる（下の「pass が自明でないこと」）
+- **トークン更新**：`TOKEN_REFRESHED` は回数の上限なしで、弱公平にした。確定したタブは、サーバー側で所属が変わっても、次にトークンが変わるまで所属を取り直さない（確定後の 403 は `error` を出すだけで `refreshGroup` を呼ばない、357〜358 行目）。`GroupConverges` はこの取り直しに頼っている。取り直すのは、アクセストークンの寿命（2026-12 時点の設定で 48 時間）の半分を過ぎてから画面が表示に戻ったとき（スライディング更新、`tokenRefresh.ts`）か、期限の直前（auth-js の自動更新）なので、遅れは最大で 1〜2 日になる。`Rotate` を外すと、脱退したグループに確定したまま 403 のエラーを出し続け、`GroupConverges` が破れる（下の「pass が自明でないこと」）
 - **ブロードキャストの `SIGNED_IN` で同じトークンのもの**：他のタブの読み込みは同じトークンの `SIGNED_IN` を送るが、`loadedTokenRef` で重複を捨てる。所属が未確定のときは `loadedTokenRef` が null なので取り直すが、online の取り直しと同じ働きなので入れていない
 - **通信の失敗は 1 回**：所属の取得、在庫の取得、Realtime の初回取得のどれか 1 回。liveness が意味を持つよう、失敗は有限回にした
 - **Realtime**：マウントごとの最初の SUBSCRIBED だけを入れた。再接続と postgres_changes の通知は `tools/stock-items-sync` が扱う。どちらも失敗を握りつぶし、エラーを出さないので、入れても `ConfirmedFailureShown` を破る手順は増えない（直す手順が増えるだけ）
@@ -177,23 +179,29 @@ StockItemsClient がマウントされたときの SSR の一覧は、その時�
 ### NoSpeculativeRetry
 
 ```
-初め: ブラウザのセッション a、cookie = g1
-  Boot           session = a、loadGroups
+初め: ブラウザのセッション a、cookie = g1（SSR の一覧は無し）
+  Join           b が g1 に入る（この手順には関係しない）
+  Commit         マウント時の effect。トークンが無いので取得しない
+  RtSubscribed   SUBSCRIBED の取り直し。トークンがまだ無く 401 で、握りつぶす
+  Boot           session = a、loadGroups を発行
+  GRead          所属 {g1} を読む
   Commit         推測の g1 で先行取得
   SRead          通信の失敗
   SRespond       未確定なので見せず、speculativeFailureRef = g1
-  GRespond       所属 {g1}。group = g1（effectiveGroupId は g1 のまま）
+  GRespond       group = g1（effectiveGroupId は g1 のまま）
   Commit         effectiveGroupId が変わらないのでメインの取得は動かない。再試行の effect が無い
 落ち着いた状態: group = g1、一覧なし、エラーなし
 ```
 
-先行取得の失敗を見せない仕組みと、ID が変わらなければ取り直さない仕組みが重なると、失敗がずっと隠れる。今のコードは再試行の effect（440〜448 行目）が 1 回だけ取り直す。
+先行取得の失敗を見せない仕組みと、ID が変わらなければ取り直さない仕組みが重なると、失敗がずっと隠れる。今のコードは再試行の effect（440〜448 行目）が 1 回だけ取り直す。TLC の反例では SUBSCRIBED がセッションより先に来て空振りしている。SUBSCRIBED がセッションのあとに来るふつうの順序では、Realtime の取り直しも失敗したときに同じになる（下の `ConfirmedAtFetchStart` も同じ）。
 
 ### ConfirmedAtFetchStart
 
 ```
-初め: ブラウザのセッション a、cookie = g1
-  Boot, Commit   推測の g1 で先行取得（開始時は未確定）
+初め: ブラウザのセッション a、cookie = g1（SSR の一覧は無し）
+  Commit         マウント時の effect。トークンが無いので取得しない
+  RtSubscribed   SUBSCRIBED の取り直し。トークンがまだ無く 401 で、握りつぶす
+  Boot, Commit   session = a。推測の g1 で先行取得（開始時は未確定）
   GRead, SRead   所属 {g1} を読む。在庫の取得は通信の失敗
   GRespond       group = g1
   Commit         再試行の effect: speculativeFailureRef はまだ空なので何もしない
@@ -253,7 +261,7 @@ StockItemsClient がマウントされたときの SSR の一覧は、その時�
 
 ## 上限を広げた検査
 
-完全にモデル化するタブを 2 つにした `CurrentFixed`（`Tabs = {t1, t2}` に他タブの環境も残す）を、タブの対称性（`SYMMETRY TabSym`）を付けて不変条件だけ手元で回した。結果は下に書く。対称性は不変条件だけに使える（liveness では使えない）。CI では回さない。
+完全にモデル化するタブを 2 つにした `CurrentFixed`（`Tabs = {t1, t2}` に他タブの環境も残す）を、タブの対称性（`SYMMETRY TabSym`）を付けて不変条件だけ手元で回し、pass した（147,796,522 状態、手元の 10 コアで 19 分）。2 つのタブが互いの cookie の書き込みと認証イベントを通して影響し合っても、1 つのタブと他タブの環境では見えない反例は無い。対称性は不変条件だけに使える（liveness では使えない）。時間がかかるので CI では回さない。
 
 ```sh
 d=$(mktemp -d) && cp tools/active-group/model/ActiveGroup.tla "$d/" &&
@@ -265,5 +273,5 @@ d=$(mktemp -d) && cp tools/active-group/model/ActiveGroup.tla "$d/" &&
 
 ## 性質の範囲外の挙動
 
-- **トークン更新でタブのグループが切り替わる**：`applyGroups` は cookie ?? localStorage を優先して選ぶ（159〜163 行目）。別のタブで切り替えたあと、このタブで `TOKEN_REFRESHED` が来て所属を取り直すと、このタブも切り替えたグループに移る。タブごとに違うグループを見ている場合、トークンの更新のたびに揃う
+- **トークン更新でタブのグループが切り替わる**：`applyGroups` は cookie ?? localStorage を優先して選ぶ（159〜163 行目）。別のタブで切り替えたあと、このタブで `TOKEN_REFRESHED` が来て所属を取り直すと、このタブも cookie のグループに移る。タブごとに違うグループを見ている場合、トークンの更新のたびに揃う
 - **確定後の 403 は所属を取り直さない**：脱退したグループに確定しているタブは、在庫の取得が 403 になってもエラーを出すだけで、トークンが変わるまで同じグループのまま（上の「トークン更新」）

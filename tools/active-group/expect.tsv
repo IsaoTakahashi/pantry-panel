@@ -1,8 +1,9 @@
 # Expected TLC verdict per config (tools/tla/check.sh). See README.md.
 # <config>	<pass|fail>	<pass: properties the config must check | fail: the property that breaks>
-# Current: the code today. Known findings #TBD (CurrentReloginPush, CurrentOfflinePush): AuthGuard
-# pushes /no-group before a membership answer for the session (NoWrongNoGroup). Flip to pass when
-# both are fixed; CurrentSkipMismatch and CurrentNoGroupSaved check the other two findings.
+# Current: the code today, checking every invariant. Known findings #TBD (CurrentReloginPush,
+# CurrentOfflinePush): AuthGuard pushes /no-group before a membership answer for the session
+# (NoWrongNoGroup). Once both are fixed it fails on ConfirmedFailureShown (CurrentSkipMismatch);
+# flip it to pass when that is fixed too. SavedConverges stays in CurrentNoGroupSaved.
 Current	fail	NoWrongNoGroup
 # CurrentFixed: the code today with the four known findings fixed (the targets of their fixes).
 # Every other mechanism holds.
