@@ -3,7 +3,7 @@
 - [x] 1.1 `StockItemsSync.tla` を D1〜D4 で作り直す
 - [x] 1.2 設定 5 つ（D5）と `expect.tsv` を書き、旧 cfg と `scripts/check.sh` を消す
 - [x] 1.3 `covered.tsv` を書いて `--rehash` し、`tools/tla/check.sh tools/stock-items-sync` を終了コード 0 にする
-- [x] 1.4 fail の 4 設定の反例が、期待どおりの理由で破れていることを確かめる
+- [x] 1.4 fail の設定（`Current` と、過去の挙動・採らなかった案の 3 設定）の反例が、期待どおりの理由で破れていることを確かめる
 - [x] 1.5 pass が自明でないことを確かめる：一時的な不変条件で、`applyLocal` のあとの取り直し、切り替えの 3 通りの結果、連番による破棄にそれぞれ到達していることを示す
 
 ## 2. CI と文書

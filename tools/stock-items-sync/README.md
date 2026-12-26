@@ -32,13 +32,22 @@ tools/tla/check.sh --rehash tools/stock-items-sync   # 実装と照合し直し�
 
 - `Current`：今のコード。#415 が直るまで fail を期待する
 - `CurrentNoOverwrite`：今のコードのうち、`applyLocal` が同じ商品のより新しい書き込みを消さないものとした設定。#415 の修正の目標で、他の経路（連番による破棄、`applyLocal` のあとの取り直し、切り替え失敗後の取り直し）が壊れていないことを守る
-- `Incident338`：#367 より前。取得の連番が無く、応答をすべて反映する。#367 より前には `applyLocal` も無い（変更のあとは取り直していた）ので、変更と切り替えは 0 にした
+- `Incident338`：#367 より前（Issue #338 の逆順の上書き）。取得の連番が無く、応答をすべて反映する。#367 より前には `applyLocal` も無い（変更のあとは取り直していた）ので、変更と切り替えは 0 にした
 - `Incident389`：#389 より前（#378 のあと）。切り替えが失敗したとき、書き戻すだけで取り直さない
 - `PerPathGuard`：取得の種類（realtime / local / toggle）ごとに、自分の種類で最後に反映した番号より古い応答だけを捨てる案
 
 fail の 3 設定は `OverwriteNewer = FALSE` にして、#415 の経路で先に破れないようにした。上限も、それぞれの理由で破れる最小にした（`expect.tsv` の fail は破れる性質を 1 つだけ書く規則で、TLC は最初の破れで止まる）。
 
-状態数と時間（手元の 10 コア）は、`Current` が 69,819（1 秒、反例で停止）、`CurrentNoOverwrite` が 176,868（3 秒）、`Incident338` が 26、`Incident389` が 99、`PerPathGuard` が 6,527。CI の設定より上限を広げた `CurrentNoOverwrite` も手元で pass した：他端末 2 / 変更 1 / 切り替え 1 で 3,002,864 状態（17 秒）、1 / 2 / 1 で 6,099,005 状態（41 秒）、1 / 1 / 2 で 44,409,234 状態（6 分）。CI では時間のかかるこれらを回さない。
+CI の設定（VIEW なし）の状態数と時間は、手元の 10 コアで `CurrentNoOverwrite` が 2,138,335 状態（6 秒）。fail の 4 設定は TLC が複数のワーカーで動き最初の破れで止まるので、状態数は実行ごとに変わる（`Current` が数万〜二十万ほど、他は数十〜数千で、どれも 1 秒ほど）。
+
+CI の設定より上限を広げた `CurrentNoOverwrite` も、VIEW（下の「抽象化の前提」）を付けて手元で pass した：他端末 2 / 変更 1 / 切り替え 1 で 3,002,864 状態（17 秒）、1 / 2 / 1 で 6,099,005 状態（41 秒）、1 / 1 / 2 で 44,409,234 状態（6 分）。CI では時間のかかるこれらを回さない。VIEW を付けて回すには、モデルと設定を同じ一時ディレクトリに写し、設定に `VIEW View` の行を足して上限を変え、TLC を直接動かす。
+
+```sh
+d=$(mktemp -d) && cp tools/stock-items-sync/model/StockItemsSync.tla "$d/" &&
+  { sed 's/MaxRemote = 1/MaxRemote = 2/' tools/stock-items-sync/model/CurrentNoOverwrite.cfg; echo 'VIEW View'; } >"$d/Wide.cfg" &&
+  mise exec java -- java -XX:+UseParallelGC -cp ~/.cache/pantry-panel-tla/tla2tools-1.7.4.jar tlc2.TLC \
+    -workers auto -cleanup -metadir "$d/states" -config "$d/Wide.cfg" "$d/StockItemsSync.tla"
+```
 
 ## action と実装の対応
 
@@ -62,7 +71,7 @@ fail の 3 設定は `OverwriteNewer = FALSE` にして、#415 の経路で先�
 
 `Guard` ごとの捨てる規則:
 - `"shared"`（今のコード）：連番 < `lastApplied` なら捨てる。等しければ反映する
-- `"none"`（#367 より前）：捨てない
+- `"none"`（#367 より前、Issue #338）：捨てない
 - `"perPath"`：その取得の種類で最後に反映した番号より古ければ捨てる。`applyLocal` は `local` の種類の番号を進める。どのモードでも、`applyLocal` が連番を進めて `lastApplied` にし、`pending` なら取り直す動きは同じ
 
 切り替えの書き戻し：コードは `item.wantToBuy`（クリック時の値）をその商品に書き戻す。集合で表すと、クリックのあとに画面に入った、その商品の want_to_buy を変える書き込み（自分の切り替え、他の端末の切り替え）が消え、クリック時に見えていて今は無いものが戻る。どれが同じ商品かは持たないので、`shown \ base` の任意の部分集合を消し、`base \ shown` の任意の部分集合を戻す。自分の作成・保存・画像・削除（種類 `mut`）は既存の商品の want_to_buy を変えないので除く。
@@ -75,7 +84,9 @@ fail の 3 設定は `OverwriteNewer = FALSE` にして、#415 の経路で先�
 - **すべての書き込みに Realtime の通知が来る**：購読が確立する前の書き込みは postgres_changes が届かず、そのために SUBSCRIBED の取り直しがある。モデルでは通知を取りこぼさないので、最初の SUBSCRIBED の取得は冗長になる（旧モデルと同じ）
 - **自分の変更の失敗は入れない**：作成・保存・削除・画像の変更がコミットのあとに応答だけ失敗しても、コードは画面を変えず取り直さない。Realtime の通知が直すので、性質には関係しない
 - **入れていないもの**（design.md の Non-Goals）：グループの切り替えと推測グループ（#319）、古い一覧（保存済み HTML）を表示している間の取り直し（`staleActiveRef`、online / 画面復帰、`applyMutation` の古い表示中の分岐）、401 / 403 による消去、トークン更新（#362 からトークンは ref で、取り直さない）
-- **VIEW による状態の同一視**：`"shared"` のときだけ、捨てられることが決まった取得（連番 < `lastApplied`）の読んだ中身と、連番の絶対値を区別しない。生きている取得の順序と、捨てられる取得の数（読んだもの・まだ読んでいないもの）は区別する。`pending`（`latest > lastApplied`）は生きている取得があることと同じなので、これも保たれる。VIEW は連番による破棄を前提にするので、`"none"` と `"perPath"` では全変数で区別する。VIEW が無いと `CurrentNoOverwrite` は約 214 万状態になる（判定は同じ pass）
+- **VIEW による状態の同一視**：`"shared"` のときだけ、捨てられることが決まった取得（連番 < `lastApplied`）の読んだ中身と、連番の絶対値を区別しない。生きている取得の順序と、捨てられる取得の数（読んだもの・まだ読んでいないもの）は区別する。`pending`（`latest > lastApplied`）は生きている取得があることと同じなので、これも保たれる。VIEW は連番による破棄を前提にするので、`"none"` と `"perPath"` では全変数で区別する。VIEW を付けると状態数は約 10 分の 1 になる（`CurrentNoOverwrite` で 2,138,335 → 176,868）が、破棄の規則が壊れても気づけない（`Dropped` の `"shared"` の行を常に偽にしても pass する）。そのため CI の設定は VIEW を使わず、VIEW は上限を広げて手元で回すときだけに使う
+- **画像つきの作成は 1 つの書き込み**：`handleCreate` は作成と画像の更新で 2 回コミットするが、`applyLocal` は最後の応答（両方を含む行）で 1 回だけ反映する（488〜504 行目）。両方を含む行なので、1 つの書き込みとして表しても結果は変わらない
+- **切り替え中の同じ商品の 2 回目のクリック**：切り替えの応答待ちに同じ商品をもう一度押すと、`item.wantToBuy` は先行反映した値から取られる。`MaxToggles = 1` では起きない。失敗後の取り直しがサーバーの値に戻すので、落ち着いた状態には影響しないと見ている
 
 ## 反例
 
@@ -83,20 +94,25 @@ fail の 3 設定は `OverwriteNewer = FALSE` にして、#415 の経路で先�
 
 ### Current（既知の発見 #415）
 
+TLC の出力の一例（取得の応答の順序は実行ごとに変わる）:
+
 ```
 w1 = 自分の保存（mut）, w2 = 他の端末の書き込み（同じ商品）
+  Deliver              SUBSCRIBED の通知で取得 1 を発行
   MutationCommit       w1 をコミット。応答はまだ                     db={w1}
   RemoteWrite          w2 をコミット                                 db={w1,w2}
-  Deliver ×3           SUBSCRIBED・w1・w2 の通知で取得 1, 2, 3 を発行
+  Deliver ×2           w1・w2 の通知で取得 2, 3 を発行
   Read ×3              3 本とも {w1,w2} を読む
   Respond 1, 2, 3      順に反映                                     shown={w1,w2}, lastApplied=3
   MutationResponse(w1) pending = 3 > 3 は偽で取り直さない。replaceStockItem が w1 の時点の行で
                        商品を置き換え、w2 が消える                    shown={w1}, lastApplied=4
 ```
 
+別の実行では、取得 1 と 3 だけが反映され（lastApplied=3）、取得 2 が進行中のまま `MutationResponse(w1)` が起きる。取得 2 は進行中だが `latestFetchRef = lastAppliedRef = 3` なので `pending` は偽で、取り直さない。そのあと取得 2 は連番で捨てられ、同じ状態で落ち着く。
+
 自分の保存（画像の変更、切り替えの成功、作成も同じ）の応答が、同じ商品への他の端末の書き込みとその Realtime の取り直しより遅れて届くと、他の端末の変更が画面から消えたまま落ち着く。応答の中身はサーバーでのコミット時点の行なのに、`pending` はクライアントが取得を発行した順序しか見ないため、w1 のあとにサーバーが読んだ取得がすでに反映されていても取り直さない。作成の直後に他の端末がその商品を消した場合は、消えた商品が画面に戻る。削除は、消えた行に後から書き込めないので起きない。
 
-### Incident338（#367 より前）
+### Incident338（#367 より前、Issue #338）
 
 ```
   Deliver      SUBSCRIBED の通知で取得 1 を発行
@@ -112,12 +128,17 @@ w1 = 自分の保存（mut）, w2 = 他の端末の書き込み（同じ商品�
 
 ### Incident389（#389 より前）
 
+TLC の出力の一例:
+
 ```
-  Deliver, Read, Respond   SUBSCRIBED の取得                       shown={}, lastApplied=1
+  Deliver                  SUBSCRIBED の通知で取得 1 を発行
   ToggleStart              先行反映。base={}
   ToggleCommit             切り替え w1 をコミット                  db={w1}
-  Deliver, Read, Respond   w1 の通知の取得が w1 を運ぶ              shown={w1}
+  Deliver                  w1 の通知で取得 2 を発行
+  Read(1), Read(2)         どちらも {w1} を読む
+  Respond(2)               w1 が画面に出る                         shown={w1}, lastApplied=2
   ToggleFailCommitted      応答が失われ、クリック時の値に書き戻す     shown={}
+  Respond(1)               連番で捨てられる
 ```
 
 サーバーでは成功していた切り替えを、応答が失われたので書き戻すと、すでに画面に出ていた w1 が消える。待っている通知も取得も無いので、そのまま落ち着く。今のコードは書き戻しのあとに連番に乗せて取り直すので、サーバーの値に戻る。
@@ -143,6 +164,9 @@ w1 = 自分の保存（mut）, w2 = 他の端末の書き込み（同じ商品�
 `CurrentNoOverwrite` について、モデルのコピーを一時ディレクトリで変えて確かめた（リポジトリには残していない）。
 
 - 一時的な不変条件・action の性質が破れる（到達する）ことを確かめたもの：`applyLocal` のあとの取り直し（種類 `local` の取得がある）、切り替えの 3 通りの結果（`ToggleOk`、`ToggleFailUncommitted`、`ToggleFailCommitted`。応答が失われた切り替えの書き戻しが自分の書き込みを画面から消す手順も含む）、連番による破棄（読んだ取得を `Dropped` で捨てる `Respond`。捨てた応答の中身が画面と違う手順も含む）
-- モデルを壊すと破れること：`applyLocal` が取り直さないようにすると `SettledShowsLatest` が破れる。連番による破棄を無くすと破れる（VIEW を外して検査。VIEW は破棄を前提にするので、付けたままだと破れない）
-- VIEW を外しても `CurrentNoOverwrite` は pass し（2,138,335 状態）、`Current` は fail する。VIEW を外した `CurrentNoOverwrite` で、VIEW の前提「`pending` ⇔ 生きている取得がある」を不変条件として検査し、成り立つことを確かめた
-- 連番による破棄の規則（`Dropped`）を変えるときは `View` も合わせて見直す。VIEW は破棄を前提にするので、破棄を無くしても VIEW を付けたままでは破れない
+- モデルを壊すと破れること（VIEW なし）：`applyLocal` が取り直さないようにすると `SettledShowsLatest` が破れる。連番による破棄を無くすと破れる
+- モデルを壊しても破れないこと（VIEW なし。性質が守っていないもの）：
+  - `applyLocal` が連番を進めない（#371 の変更を戻す）。古い取得の応答が手元の反映を一時的に上書きしても、どの書き込みにも Realtime の通知が来て、そのあとの取得が落ち着く前に直すので、`SettledShowsLatest` は破れない。#371 が防いでいる一時的なちらつきは、この性質の範囲外
+  - 捨てる規則を「`lastApplied` より古い」から「最後に発行した番号（`latest`）より古い」に変える。最新の取得の応答は必ず反映されるので、落ち着いた状態は一致する
+- VIEW の前提「`pending` ⇔ 生きている取得がある」は、VIEW なしの `CurrentNoOverwrite` で不変条件として検査し、成り立つことを確かめた
+- 連番による破棄の規則（`Dropped`）を変えるときは `View` も合わせて見直す

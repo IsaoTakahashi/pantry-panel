@@ -7,7 +7,7 @@ Current	fail	SettledShowsLatest
 # CurrentNoOverwrite: the code today with applyLocal never undoing a newer write (the target of
 # #415's fix). Every other path holds.
 CurrentNoOverwrite	pass	TypeOK,SettledShowsLatest
-# Incident338: before #367, no fetch sequence. An older response overwrites a newer one.
+# Incident338: before #367 (Issue #338), no fetch sequence. An older response overwrites a newer one.
 Incident338	fail	SettledShowsLatest
 # Incident389: before #389, a failed toggle reverts without refetching. The revert hides a write
 # that had committed.

@@ -14,7 +14,7 @@ CONSTANTS
                     \*   "shared"  one sequence for every fetch and applyLocal;
                     \*             drop a response older than the last applied
                     \*             (the code today, since #367)
-                    \*   "none"    drop nothing (before #367)
+                    \*   "none"    drop nothing (before #367, Issue #338)
                     \*   "perPath" every fetch kind compares with its own
                     \*             last applied (the option not taken)
     RefetchAfterToggleFailure,  \* TRUE since #389: refetch after the revert
@@ -247,6 +247,8 @@ Settled == notes = 0 /\ fetches = {} /\ mutPending = {} /\ toggles = {}
 SettledShowsLatest == Settled => shown = db /\ optimistic = {}
 
 \* --- state-space reduction (VIEW) ----------------------------------------------
+\* For local runs with wider bounds only; the CI configs do not use it,
+\* because it assumes the drop rule and so hides a broken Dropped.
 \* Under "shared", a fetch older than lastApplied will be dropped whatever it
 \* reads, and fetch numbers are only ever compared with each other. So TLC
 \* treats as one state those that differ only in what doomed fetches read and
