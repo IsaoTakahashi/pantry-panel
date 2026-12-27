@@ -1485,3 +1485,117 @@ describe("買いたいの切り替えの保留中に取り直した一覧は、�
     },
   );
 });
+
+describe("買いたいの切り替えの保留中に同じ商品の編集・画像の変更が成功しても、wantToBuy は押した後の値を保つ", () => {
+  function byId(items: StockItem[], id: string) {
+    return items.find((i) => i.id === id);
+  }
+
+  // S-1
+  it.each([
+    {
+      name: "(a) 編集を保存",
+      response: { ...sato, name: "上白糖" },
+      open: (r: ReturnType<typeof useStockItems>) => r.handleOpenEdit(sato),
+      run: (r: ReturnType<typeof useStockItems>) =>
+        r.handleSave("上白糖", "調味料"),
+    },
+    {
+      name: "(b) 画像を変更",
+      response: { ...sato, imageUrl: "https://example.com/s.jpg" },
+      open: (r: ReturnType<typeof useStockItems>) =>
+        r.handleOpenImageEdit(sato),
+      run: (r: ReturnType<typeof useStockItems>) =>
+        r.handleImageSelect("https://example.com/s.jpg"),
+    },
+  ])("S-1 $name", async ({ response, open, run }) => {
+    const { result } = await renderLoaded();
+    const toggle = deferred<StockItem>();
+    vi.mocked(updateStockItem)
+      .mockReturnValueOnce(toggle.promise)
+      .mockResolvedValueOnce(response);
+
+    let togglePromise: Promise<void> | undefined;
+    act(() => {
+      togglePromise = result.current.handleToggleWantToBuy(sato);
+    });
+    act(() => {
+      open(result.current);
+    });
+    await act(async () => {
+      await run(result.current);
+    });
+
+    expect(byId(result.current.items, "3")).toEqual({
+      ...response,
+      wantToBuy: true,
+    });
+    expect(result.current.pendingToggleIds.has("3")).toBe(true);
+
+    const updated = {
+      ...response,
+      wantToBuy: true,
+      sortedAt: "2026-12-20T05:00:00Z",
+    };
+    await act(async () => {
+      toggle.resolve(updated);
+      await togglePromise;
+    });
+    expect(byId(result.current.items, "3")).toEqual(updated);
+  });
+
+  // S-2
+  it("S-2 編集の成功のあとトグルが失敗すると、wantToBuy は押す前に戻り、名前は残る", async () => {
+    const { result } = await renderLoaded();
+    const toggle = deferred<StockItem>();
+    vi.mocked(updateStockItem)
+      .mockReturnValueOnce(toggle.promise)
+      .mockResolvedValueOnce({ ...sato, name: "上白糖" });
+
+    let togglePromise: Promise<void> | undefined;
+    act(() => {
+      togglePromise = result.current.handleToggleWantToBuy(sato);
+    });
+    act(() => {
+      result.current.handleOpenEdit(sato);
+    });
+    await act(async () => {
+      await result.current.handleSave("上白糖", "調味料");
+    });
+
+    // #338 の取り直しは保留させ、書き戻した直後の一覧を見る
+    vi.mocked(fetchStockItems).mockReturnValue(new Promise(() => {}));
+    await act(async () => {
+      toggle.reject(new Error("HTTP 500"));
+      await togglePromise;
+    });
+    expect(byId(result.current.items, "3")).toEqual({
+      ...sato,
+      name: "上白糖",
+      wantToBuy: false,
+    });
+  });
+
+  // S-3
+  it("S-3 保留中に他の商品の編集が成功しても、その商品は応答のまま反映される", async () => {
+    const { result } = await renderLoaded();
+    const toggle = deferred<StockItem>();
+    const renamed = { ...shoyu, name: "濃口醤油" };
+    vi.mocked(updateStockItem)
+      .mockReturnValueOnce(toggle.promise)
+      .mockResolvedValueOnce(renamed);
+
+    act(() => {
+      void result.current.handleToggleWantToBuy(sato);
+    });
+    act(() => {
+      result.current.handleOpenEdit(shoyu);
+    });
+    await act(async () => {
+      await result.current.handleSave("濃口醤油", "調味料");
+    });
+
+    expect(byId(result.current.items, "1")).toEqual(renamed);
+    expect(byId(result.current.items, "3")?.wantToBuy).toBe(true);
+  });
+});

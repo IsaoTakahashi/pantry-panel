@@ -1217,4 +1217,41 @@ describe("StockItemsClient: 買いたいの切り替えの保留中は、その�
     expect(misoToggle()).toHaveAttribute("aria-pressed", "false");
     expect(misoButton("削除")).toBeEnabled();
   });
+
+  it("保留中に味噌の編集を保存しても、味噌のトグルは押した後の値のまま（Issue #424）", async () => {
+    const { user, pending, updateStockItem } = await renderAndToggleMiso({
+      simple: false,
+    });
+    // 編集の応答の味噌は wantToBuy: true（押す前の値）のまま、名前だけ変わっている
+    vi.mocked(updateStockItem).mockResolvedValueOnce({
+      ...mockItems[1],
+      name: "合わせ味噌",
+    });
+
+    await user.click(screen.getByRole("button", { name: /味噌/ }));
+    await user.clear(screen.getByLabelText("名前"));
+    await user.type(screen.getByLabelText("名前"), "合わせ味噌");
+    await user.click(screen.getByRole("button", { name: "保存" }));
+
+    const renamedToggle = () =>
+      within(screen.getByRole("article", { name: "合わせ味噌" })).getByRole(
+        "button",
+        { name: "want to buy" },
+      );
+    await waitFor(() => expect(renamedToggle()).toBeInTheDocument());
+    expect(renamedToggle()).toHaveAttribute("aria-pressed", "false");
+    expect(renamedToggle()).toHaveAttribute("aria-disabled", "true");
+
+    await act(async () => {
+      pending.resolve({
+        ...mockItems[1],
+        name: "合わせ味噌",
+        wantToBuy: false,
+      });
+    });
+    await waitFor(() =>
+      expect(renamedToggle()).not.toHaveAttribute("aria-disabled", "true"),
+    );
+    expect(renamedToggle()).toHaveAttribute("aria-pressed", "false");
+  });
 });

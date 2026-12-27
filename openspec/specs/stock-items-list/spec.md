@@ -201,6 +201,13 @@ The system SHALL provide a fixed list of categories for selection.
 - **AND** 取り直した一覧に含まれる他の商品の変更と、その商品の wantToBuy 以外のフィールドの変更は反映される
 - **AND** 取り直した一覧にその商品が含まれないときは、その商品は一覧から消える
 
+#### Scenario: 保留中に同じ商品の編集・画像の変更が成功しても、押した後の値を保つ
+- **WHEN** ユーザーがトグルボタンをクリックし、`PATCH /api/stock-items/:id` の応答を待っている
+- **AND** その間に同じ商品の編集（名前・カテゴリ）または画像の変更が成功し、その応答ではその商品の wantToBuy が押す前の値になっている
+- **THEN** その商品の wantToBuy と `aria-pressed` は押した後の値のまま変わらない
+- **AND** 編集・画像の変更で変わったフィールドは、応答の値で反映される
+- **AND** トグルの PATCH が失敗すると、wantToBuy は押す前の値に戻り、編集・画像の変更は残る
+
 #### Scenario: PATCH の結果を反映したあとの取り直しは、そのまま反映する
 - **WHEN** 保留中の `PATCH /api/stock-items/:id` の結果を一覧に反映し終えたあとで（失敗なら押す前の値に戻したあとで）、一覧の取り直しが届く
 - **THEN** その商品の wantToBuy は取り直した一覧の値で置き換わる
