@@ -53,35 +53,16 @@ rows() { grep -vE '^[[:space:]]*(#|$)' "$1" || true; }
 
 # --- covered files ------------------------------------------------------------
 
+# shellcheck source=../formal/covered.sh
+. "$REPO/tools/formal/covered.sh"
+
 if [ "$rehash" = 1 ]; then
-  tmp="$DIR/covered.tsv.tmp"
-  while IFS= read -r line || [ -n "$line" ]; do
-    if [[ "$line" =~ ^[[:space:]]*(#|$) ]]; then
-      printf '%s\n' "$line"
-      continue
-    fi
-    path=${line%%$'\t'*}
-    [ -f "$ROOT/$path" ] || { echo "MISSING $path"; continue; }
-    printf '%s\t%s\n' "$path" "$(git hash-object "$ROOT/$path")"
-  done <"$DIR/covered.tsv" >"$tmp"
-  if grep -q '^MISSING ' "$tmp"; then
-    missing=$(sed -n 's/^MISSING //p' "$tmp")
-    rm -f "$tmp"
-    die "cannot rehash, files are missing: $missing"
-  fi
-  mv "$tmp" "$DIR/covered.tsv"
+  covered_rehash "$ROOT" "$DIR/covered.tsv"
   echo "check: recorded current hashes in $DIR/covered.tsv"
   exit 0
 fi
 
-drifted=()
-while IFS=$'\t' read -r path want; do
-  if [ ! -f "$ROOT/$path" ]; then
-    drifted+=("$path (missing)")
-  elif [ "$(git hash-object "$ROOT/$path")" != "$want" ]; then
-    drifted+=("$path")
-  fi
-done < <(rows "$DIR/covered.tsv")
+covered_drift "$ROOT" "$DIR/covered.tsv"
 
 # --- configs and expectations -------------------------------------------------
 
@@ -204,10 +185,7 @@ for entry in "${expected[@]+"${expected[@]}"}"; do
 done
 echo "check: TLC logs and counterexamples in $OUT_DIR"
 
-if [ "${#drifted[@]}" -gt 0 ]; then
-  echo "DRIFT covered files changed since the model was last compared with them:"
-  printf '        %s\n' "${drifted[@]}"
-  echo "        Re-check the model against these files, then run: tools/tla/check.sh --rehash ${DIR#"$REPO"/}"
+if ! covered_report "tools/tla/check.sh --rehash ${DIR#"$REPO"/}"; then
   [ "$status" = 0 ] && status=2
 fi
 exit "$status"
