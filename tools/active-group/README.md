@@ -87,10 +87,10 @@ design.md D4 からの変更:
 | `Online(t)` | 所属が未確定のときの effect（341〜355 行目）：online / 画面復帰で `loadGroups(force)` | 弱公平 |
 | `GRead(t)` | `authApi.ts` の `fetchMyGroups`（19〜26 行目）。403/404 は `[]`、それ以外の失敗は例外 | その時点の所属を読むか、通信の失敗 |
 | `GRespond(t)` | `loadGroups` の await のあと（193〜205 行目）。失敗かつ推測ありなら未確定（195〜198 行目）、それ以外は `applyGroups(gs ?? [])`（199〜202 行目）。`applyGroups`（146〜174 行目）は cookie ?? localStorage が所属にあればそれ、無ければ先頭、所属なしなら null を選び、`initialGroupId` を合わせ、選んだグループがあるときだけ cookie と localStorage に書く（170〜173 行目） | `SIGNED_OUT` と `SIGNED_IN` が連番を進めるので、残っている取得は常に今のセッションのもの（下の「抽象化の前提」）。先頭はサーバーの順序（`CHOOSE`）で決まる |
-| `Commit(t)` | `AuthGuard.tsx` の effect（23〜39 行目）：`!loading` で、未確定かつ推測ありでなく、`session && !group` なら `/no-group` へ。`useStockItems.ts` のメインの取得 effect（298〜409 行目）と再試行の effect（462〜470 行目）。`login/page.tsx` の `!loading && session` で `/stock-items` へ（14〜18 行目） | 下の「effect」 |
+| `Commit(t)` | `AuthGuard.tsx` の effect（23〜39 行目）：`!loading` で、未確定かつ推測ありでなく、`session && !group` なら `/no-group` へ。`useStockItems.ts` のメインの取得 effect（307〜418 行目）と再試行の effect（471〜479 行目）。`login/page.tsx` の `!loading && session` で `/stock-items` へ（14〜18 行目） | 下の「effect」 |
 | `SRead(t)` | `lib/api.ts` の `fetchStockItems`（38〜48 行目）、バックエンドの jwtGroupMW | 所属なら成功、でなければ 403、または通信の失敗 |
-| `SRespond(t)` | メインの取得の then / catch（352〜397 行目） | 下の「在庫の取得の応答」 |
-| `RtSubscribed(t)` | `useStockItemsRealtime.ts` の SUBSCRIBED（49〜54 行目）→ `handleRealtimeChange`（`useStockItems.ts` 480〜485 行目）。失敗は握りつぶす | マウントごとに 1 回、1 ステップの取得。今の `effectiveGroupId` が所属なら一覧を出す（または通信の失敗で何もしない） |
+| `SRespond(t)` | メインの取得の then / catch（361〜406 行目） | 下の「在庫の取得の応答」 |
+| `RtSubscribed(t)` | `useStockItemsRealtime.ts` の SUBSCRIBED（49〜54 行目）→ `handleRealtimeChange`（`useStockItems.ts` 489〜494 行目）。失敗は握りつぶす | マウントごとに 1 回、1 ステップの取得。今の `effectiveGroupId` が所属なら一覧を出す（または通信の失敗で何もしない） |
 | `Switch(t, g)` | `switchGroup`（485〜498 行目）。`StockItemsClient.tsx` の `GroupSwitcher`（171〜174 行目） | そのタブの `groups`（古いこともある）にあるグループへ。`group`、`initialGroupId`、cookie、localStorage を書く |
 | `SignOut(t)` | `signOut`（447〜477 行目） | `SIGNED_OUT` の消去に加えて `initialGroupId`、cookie、localStorage を消し、`/login` へ。他のタブに `SIGNED_OUT` |
 | `SignIn(t, acc)` | `signInWithGoogle`（430〜445 行目）→ `/auth/callback` → `/stock-items` の読み込み。`/login` はセッションがあれば `/stock-items` へ移るので、セッションが無いときだけ | タブを読み込み直し、他のタブに `SIGNED_IN` |
@@ -102,20 +102,20 @@ design.md D4 からの変更:
 `Commit` は、依存配列が変わった effect だけを順に実行する。
 
 - `AuthGuard`：押し出す条件が成り立てば `/no-group` へ移し、StockItemsClient を外す。今のセッションについて「所属なし」の答えを受け取っていなければ、`wrongPush` を立てる
-- メインの取得（依存は `hasAccessToken`、`effectiveGroupId`、`retryTick`）：前の取得を取り消す（cleanup の `cancelled`）。トークンかグループが無ければ何もしない。SSR の一覧があり、まだ使っていなければ、一度だけ取得を飛ばす（320〜327 行目。今のコードは `effectiveGroupId` が SSR のグループと同じかを見ない）。`speculativeFailureRef` が別の ID のものなら消し（339〜341 行目）、エラーを消して取得を発行する
+- メインの取得（依存は `hasAccessToken`、`effectiveGroupId`、`retryTick`）：前の取得を取り消す（cleanup の `cancelled`）。トークンかグループが無ければ何もしない。SSR の一覧があり、まだ使っていなければ、一度だけ取得を飛ばす（329〜336 行目。今のコードは `effectiveGroupId` が SSR のグループと同じかを見ない）。`speculativeFailureRef` が別の ID のものなら消し（339〜341 行目）、エラーを消して取得を発行する
 - 再試行（依存は `isGroupConfirmed`、`effectiveGroupId`）：確定していて、`speculativeFailureRef` が今の `effectiveGroupId` なら、記録を消して `retryTick` を進める
 
 ### 在庫の取得の応答
 
-- 成功：`speculativeFailureRef` が同じ ID なら消す（355〜357 行目）。`applyFetched`（207〜217 行目）は、取得時のグループが今の `effectiveGroupId` と同じなら一覧を出す
-- 失敗：catch のときに確定していれば `error` を出す（379〜380 行目）。未確定なら `speculativeFailureRef` に記録し（386 行目）、403 なら `onAccessDenied` → `refreshGroup` → `loadGroups(force)`（389〜391 行目、`StockItemsClient.tsx` 108〜112 行目）
-- `fetchId < lastAppliedRef` の破棄（367 行目）は、メインの取得が 1 本ずつなので起きない。Realtime の取得が反映されたあとの古いメインの取得は、成功も失敗も捨てられるので、`RtSubscribed` が反映したときに取り除く
+- 成功：`speculativeFailureRef` が同じ ID なら消す（364〜366 行目）。`applyFetched`（211〜222 行目）は、取得時のグループが今の `effectiveGroupId` と同じなら一覧を出す
+- 失敗：catch のときに確定していれば `error` を出す（388〜389 行目）。未確定なら `speculativeFailureRef` に記録し（395 行目）、403 なら `onAccessDenied` → `refreshGroup` → `loadGroups(force)`（398〜400 行目、`StockItemsClient.tsx` 108〜112 行目）
+- `fetchId < lastAppliedRef` の破棄（376 行目）は、メインの取得が 1 本ずつなので起きない。Realtime の取得が反映されたあとの古いメインの取得は、成功も失敗も捨てられるので、`RtSubscribed` が反映したときに取り除く
 
 ## 抽象化の前提
 
 - **他のタブは環境**：上の「モデルの形」。他のタブの書き込みは任意のグループか無しにしたので、実際より広い。広めにしても反例が狭まることはない
 - **取得は今のセッションのもの**：`loadGroups` は `SIGNED_OUT` と `signOut` で連番を進め（282、453 行目）、`SIGNED_IN` は新しい取得で連番を進める（182 行目）。メインの取得は `hasAccessToken` が変わると cleanup で取り消され、その commit はタブが応答を処理する前に済む。そのため取得がセッションの変化より長く残ることはなく、モデルは取得にアカウントを持たない。逆に言えば、連番による破棄はモデルの前提で、壊れても検査では気づけない
-- **トークン更新**：`TOKEN_REFRESHED` は回数の上限なしで、弱公平にした。確定したタブは、サーバー側で所属が変わっても、次にトークンが変わるまで所属を取り直さない（#425）。脱退のあとに在庫の取得が起きるとは限らず（取得はグループかトークンが変わったときに動く）、起きても確定後の 403 は `error` を出すだけで `refreshGroup` を呼ばない（379〜380 行目）。`GroupConverges` はトークン更新による取り直しに頼っている。取り直すのは、アクセストークンの寿命（2026-12 時点の設定で 48 時間）の半分を過ぎてから画面が表示に戻ったとき（スライディング更新、`tokenRefresh.ts`）か、期限の直前（auth-js の自動更新）なので、遅れは最大で 1〜2 日になる。`Rotate` を外すと、脱退したグループに確定したまま 403 のエラーを出し続け、`GroupConverges` が破れる（下の「pass が自明でないこと」）
+- **トークン更新**：`TOKEN_REFRESHED` は回数の上限なしで、弱公平にした。確定したタブは、サーバー側で所属が変わっても、次にトークンが変わるまで所属を取り直さない（#425）。脱退のあとに在庫の取得が起きるとは限らず（取得はグループかトークンが変わったときに動く）、起きても確定後の 403 は `error` を出すだけで `refreshGroup` を呼ばない（388〜389 行目）。`GroupConverges` はトークン更新による取り直しに頼っている。取り直すのは、アクセストークンの寿命（2026-12 時点の設定で 48 時間）の半分を過ぎてから画面が表示に戻ったとき（スライディング更新、`tokenRefresh.ts`）か、期限の直前（auth-js の自動更新）なので、遅れは最大で 1〜2 日になる。`Rotate` を外すと、脱退したグループに確定したまま 403 のエラーを出し続け、`GroupConverges` が破れる（下の「pass が自明でないこと」）
 - **`Rotate` は所属の取得が残っていないときだけ**：`Rotate` の条件に `gReq[t] = None` を入れた。この条件が無いと、`Rotate` が所属の取得を取り消して発行し直すことを繰り返し、`GRespond` がいつまでも来ない無限の手順が弱公平のもとでも残る。モデルのコピーで条件を外すと、不変条件は成り立ったまま、`CurrentFixed` の時相の性質が破れた（`GRead` と `Rotate` の繰り返し）。実際のトークン更新は数十時間に 1 回で、所属の取得が答えるより先に何度も来ることはないので、この条件で現実の手順は減らない
 - **別のアカウントの `SIGNED_IN` より先に `SIGNED_OUT` が届く**：モデルでは、ブラウザのセッションが別のアカウントに変わるのはサインアウトかセッションの喪失のあとで、どちらも `SIGNED_OUT` を送るので、タブには `SIGNED_OUT` が先に届く。この前提は破れうる。SSR の在庫の取得が期限内のトークンで 401 になると、`getInitialStockItems.ts` は `/auth/clear-session` へ移して（95 行目）認証の cookie を失効させるが、ブロードキャストは送らない。auth-js は、保存領域が空になっていると `_recoverAndRefresh` や自動更新の tick で何も送らずに戻る。そのため他のタブが a のセッションと a のグループを持ったまま、b の `SIGNED_IN` を受けることがある。レビューで、何も送らずにセッションを消す環境の action（`SilentLost`）を足したところ、`CurrentFixed` で `NoStaleConfirmed` が破れた。認証のセッションの扱い（`tools/auth-session` の領域）なので、このモデルの範囲外とし、CI のモデルには入れていない。発見の候補として記録するだけで、Issue にはしていない。コードで直すなら、ユーザー ID が変わったときに `acceptSession` が `group`・`groups` を消す案がある
 - **ブロードキャストの `SIGNED_IN` で同じトークンのもの**：他のタブの読み込みは同じトークンの `SIGNED_IN` を送るが、`loadedTokenRef` で重複を捨てる。所属が未確定のときは `loadedTokenRef` が null なので取り直すが、online の取り直しと同じ働きなので入れていない
@@ -168,8 +168,8 @@ design.md D4 からの変更:
   GRead, GRespond  所属 {g1, g2}。cookie 無しなので先頭の g1。group = g1、cookie = g1
   OtherWrite     別のタブが cookie を g2 にする（そのタブの applyGroups か switchGroup）
   Commit         login/page.tsx が /stock-items へ。RSC の描画は cookie の g2 の一覧を initialItems にする
-  Commit         メインの取得 effect: SSR の一覧があるので取得を飛ばす（useStockItems.ts 320〜327 行目）
-  RtSubscribed   SUBSCRIBED の取り直しが通信の失敗。握りつぶす（480〜485 行目）
+  Commit         メインの取得 effect: SSR の一覧があるので取得を飛ばす（useStockItems.ts 329〜336 行目）
+  RtSubscribed   SUBSCRIBED の取り直しが通信の失敗。握りつぶす（489〜494 行目）
 落ち着いた状態: group = g1 なのに g2 の一覧が出ていて、エラーも無い
 ```
 
@@ -211,7 +211,7 @@ StockItemsClient がマウントされたときの SSR の一覧は、その時�
 落ち着いた状態: group = g1、一覧なし、エラーなし
 ```
 
-先行取得の失敗を見せない仕組みと、ID が変わらなければ取り直さない仕組みが重なると、失敗がずっと隠れる。今のコードは再試行の effect（462〜470 行目）が 1 回だけ取り直す。TLC の反例では SUBSCRIBED がセッションより先に来て空振りしている。SUBSCRIBED がセッションのあとに来るふつうの順序では、Realtime の取り直しも失敗したときに同じになる（下の `ConfirmedAtFetchStart` も同じ）。
+先行取得の失敗を見せない仕組みと、ID が変わらなければ取り直さない仕組みが重なると、失敗がずっと隠れる。今のコードは再試行の effect（471〜479 行目）が 1 回だけ取り直す。TLC の反例では SUBSCRIBED がセッションより先に来て空振りしている。SUBSCRIBED がセッションのあとに来るふつうの順序では、Realtime の取り直しも失敗したときに同じになる（下の `ConfirmedAtFetchStart` も同じ）。
 
 ### ConfirmedAtFetchStart
 
@@ -229,7 +229,7 @@ StockItemsClient がマウントされたときの SSR の一覧は、その時�
 落ち着いた状態: group = g1、一覧なし、エラーなし
 ```
 
-確定が先に来て、そのあとに取得が失敗する順序。今のコードは catch のときの `isGroupConfirmedRef` を読み（154〜155、379 行目）、エラーを出す。
+確定が先に来て、そのあとに取得が失敗する順序。今のコードは catch のときの `isGroupConfirmedRef` を読み（154〜155、388 行目）、エラーを出す。
 
 ### NoUnconfirmed
 
@@ -296,4 +296,4 @@ d=$(mktemp -d) && cp tools/active-group/model/ActiveGroup.tla "$d/" &&
 ## 性質の範囲外の挙動
 
 - **トークン更新でタブのグループが切り替わる**：`applyGroups` は cookie ?? localStorage を優先して選ぶ（159〜163 行目）。別のタブで切り替えたあと、このタブで `TOKEN_REFRESHED` が来て所属を取り直すと、このタブも cookie のグループに移る。タブごとに違うグループを見ている場合、トークンの更新のたびに揃う
-- **確定したタブは脱退したグループに残る**：脱退したグループに確定しているタブは、トークンが変わるか再読み込みするまで同じグループのまま（上の「トークン更新」）。確定後の在庫の取得の 403 で `refreshGroup` を呼ぶようにしても、`GroupConverges` は破れたままになる。脱退のあとに在庫の取得が起きるとは限らないため。実際の見え方は、古い一覧が何の印もなく残り、Realtime は RLS で通知が届かなくなり、変更（作成・保存など）の 403 は `mutationError` を出すだけになる（`onAccessDenied` を呼ぶのは `useStockItems.ts` 283 行目と 390 行目だけ）。直す案は、変更の 403 でも `refreshGroup` を呼ぶこと。#425
+- **確定したタブは脱退したグループに残る**：脱退したグループに確定しているタブは、トークンが変わるか再読み込みするまで同じグループのまま（上の「トークン更新」）。確定後の在庫の取得の 403 で `refreshGroup` を呼ぶようにしても、`GroupConverges` は破れたままになる。脱退のあとに在庫の取得が起きるとは限らないため。実際の見え方は、古い一覧が何の印もなく残り、Realtime は RLS で通知が届かなくなり、変更（作成・保存など）の 403 は `mutationError` を出すだけになる（`onAccessDenied` を呼ぶのは `useStockItems.ts` 292 行目と 399 行目だけ）。直す案は、変更の 403 でも `refreshGroup` を呼ぶこと。#425
