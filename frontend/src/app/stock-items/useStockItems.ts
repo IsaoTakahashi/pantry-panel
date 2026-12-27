@@ -191,7 +191,18 @@ export function useStockItems(
   // 「買いたい」の PATCH の保留中の商品の、押した後の wantToBuy（id → 値）。
   // 保留中に取り直した一覧は、PATCH のコミット前の値を運びうるので、反映のとき
   // この値で wantToBuy だけを上書きする（Issue #413）。
+  // 変更の成功を手元に反映するとき（applyLocal）も、同じ商品の編集・画像の変更の
+  // 応答が押す前の値を運びうるので、同じく上書きする（Issue #424）。
   const optimisticWantToBuyRef = useRef<Map<string, boolean>>(new Map());
+  const withOptimisticWantToBuy = useCallback((list: StockItem[]) => {
+    const optimistic = optimisticWantToBuyRef.current;
+    if (optimistic.size === 0) return list;
+    return list.map((i) =>
+      optimistic.has(i.id)
+        ? { ...i, wantToBuy: optimistic.get(i.id) as boolean }
+        : i,
+    );
+  }, []);
 
   const applyFetched = useCallback(
     (fetchId: number, groupId: string | undefined, data: StockItem[]) => {
@@ -199,19 +210,10 @@ export function useStockItems(
       if (fetchId < lastAppliedRef.current) return;
       lastAppliedRef.current = fetchId;
       staleActiveRef.current = false;
-      const optimistic = optimisticWantToBuyRef.current;
-      setItems(
-        optimistic.size === 0
-          ? data
-          : data.map((i) =>
-              optimistic.has(i.id)
-                ? { ...i, wantToBuy: optimistic.get(i.id) as boolean }
-                : i,
-            ),
-      );
+      setItems(withOptimisticWantToBuy(data));
       setStaleAgeMs(null);
     },
-    [],
+    [withOptimisticWantToBuy],
   );
 
   // 変更の成功を手元の一覧に反映する。取得と同じ通し番号に乗せるので、書き換え
@@ -226,14 +228,14 @@ export function useStockItems(
       if (groupId !== effectiveGroupIdRef.current) return;
       const pending = latestFetchRef.current > lastAppliedRef.current;
       lastAppliedRef.current = ++latestFetchRef.current;
-      setItems((prev) => update(prev));
+      setItems((prev) => withOptimisticWantToBuy(update(prev)));
       if (!pending || !groupId) return;
       const fetchId = ++latestFetchRef.current;
       fetchStockItems(accessTokenRef.current, groupId)
         .then((data) => applyFetched(fetchId, groupId, data))
         .catch(() => {});
     },
-    [applyFetched],
+    [applyFetched, withOptimisticWantToBuy],
   );
 
   const onAccessDeniedRef = useRef(onAccessDenied);
