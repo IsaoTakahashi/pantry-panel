@@ -153,7 +153,7 @@ mise exec java -- java -jar ~/.cache/pantry-panel-alloy/alloy-6.2.0.jar exec -f 
 | `DeleteRemovesAll_cur`（`run`） | 削除 1 | 6 | 1 | 4 | 1 秒 |
 | `CreateItemSucceeds_cur`（`run`） | 在庫の追加 1 | 3 | 1 | 3 | 1 秒 |
 
-反例はどれも上限の半分ほどで出る。上限は反例を見つけるためではなく、`expect 0` のコマンドがすべての順序を覆うために決めた。
+`RevokeByCreatorOrOwner_cur` が成り立つのは、今のコードに取り消しの API が無く、取り消しが成功しないから（今のコードがこの仕様を満たしているわけではない）。反例はどれも上限の半分ほどで出る。上限は反例を見つけるためではなく、`expect 0` のコマンドがすべての順序を覆うために決めた。
 
 ### `Target.als`
 
