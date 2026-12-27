@@ -1,7 +1,8 @@
 ## 1. フック
 
 - [ ] 1.1 proposal の「ユーザーシナリオとテスト設計」のシナリオを `useStockItems` のテストに書き、今の実装で落ちることを確かめる
-- [ ] 1.2 design D1 のとおり `applyFetched`・`applyLocal`・`applyMutation`・5 つのハンドラを直し、1.1 と既存のテストが通ることを確かめる
+- [ ] 1.2 「書き換えが要る既存のテスト」（#413 の S-1 (a)(b)(c)）の取り直しの mock を、コミット後のサーバーの値に書き換える
+- [ ] 1.3 design D1 のとおり `applyFetched`・`applyLocal`・`applyMutation`・5 つのハンドラを直し、1.1 と既存のテストが通ることを確かめる
 
 ## 2. 形式手法
 
