@@ -13,11 +13,12 @@
 #   model/lib/*.als       modules the models open (not run on their own)
 #   covered.tsv           <repo-relative path><TAB><git hash-object of the file>
 #
-# Alloy's `exec` does not tell a verdict that differs from `expect` by its exit
-# code, so this reads each command's verdict from <out>/receipt.json: a command
-# with a "solution" is SAT; "expects" is absent for expect 0, 1 for expect 1
-# (Alloy also turns expect 2 and up into 1), and -1 when the command has no
-# expect.
+# Alloy's `exec` exits 1 when some verdict differs from its `expect` (0 when all
+# match), but the exit code does not name the command, and it does not tell a
+# mismatch from a crash or a run that stopped part way. So this reads each
+# command's verdict from <out>/receipt.json: a command with a "solution" is SAT;
+# "expects" is absent for expect 0, 1 for expect 1 (Alloy also turns expect 2
+# and up into 1), and -1 when the command has no expect.
 #
 # Exit codes:
 #   0  every verdict matches its expectation, no drift
@@ -147,7 +148,7 @@ for file in "${models[@]}"; do
       status=1
     fi
   done <<<"$rows"
-  # Alloy exits non-zero when a verdict differs from its expect. Non-zero with
+  # Alloy exits 1 when a verdict differs from its expect. Non-zero with
   # every verdict matching, or fewer commands run than declared, means the run
   # did not finish (the JVM died, say), so the verdicts above are not all of them.
   if [ "$ran" != "$declared" ] || { [ "$alloy" != 0 ] && [ "$diffs" = 0 ]; }; then
