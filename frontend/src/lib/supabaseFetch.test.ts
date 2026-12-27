@@ -148,3 +148,93 @@ describe("createSupabaseFetch: 読み替えない応答", () => {
     expect(fetchStub).toHaveBeenCalledWith(`${SUPABASE_URL}/rest/v1/x`, init);
   });
 });
+
+// proposal の S-8（design D4）。更新の要求が 429 で返ったら、期限まで
+// grant_type=refresh_token の要求をネットワークに出さずに 503 を返す。
+describe("createSupabaseFetch: 429 の後に更新の要求を送らない期限", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  async function hitRateLimit(headers: Record<string, string> = {}) {
+    const supabaseFetch = createSupabaseFetch(SUPABASE_URL);
+    fetchStub.mockResolvedValueOnce(rateLimited(headers));
+    await supabaseFetch(REFRESH_URL, { method: "POST" });
+    fetchStub.mockClear();
+    fetchStub.mockResolvedValue(new Response("{}"));
+    return supabaseFetch;
+  }
+
+  it.each([
+    ["Retry-After なしは 30 秒", {}, 29_000, 31_000],
+    ["Retry-After: 90 は 90 秒", { "retry-after": "90" }, 89_000, 91_000],
+    [
+      "Retry-After: 600 は上限の 120 秒",
+      { "retry-after": "600" },
+      119_000,
+      121_000,
+    ],
+    ["Retry-After: 5 は下限の 30 秒", { "retry-after": "5" }, 29_000, 31_000],
+    [
+      "読めない Retry-After は 30 秒",
+      { "retry-after": "soon" },
+      29_000,
+      31_000,
+    ],
+  ])("%s", async (_label, headers, insideMs, outsideMs) => {
+    const supabaseFetch = await hitRateLimit(headers);
+
+    vi.advanceTimersByTime(insideMs);
+    const inside = await supabaseFetch(REFRESH_URL, { method: "POST" });
+    expect(inside.status).toBe(503);
+    expect(inside.statusText).toContain("429");
+    expect(fetchStub).not.toHaveBeenCalled();
+
+    vi.advanceTimersByTime(outsideMs - insideMs);
+    const outside = await supabaseFetch(REFRESH_URL, { method: "POST" });
+    expect(outside.status).toBe(200);
+    expect(fetchStub).toHaveBeenCalledTimes(1);
+
+    expect(warnSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("期限は別に作ったラッパーにも効く（モジュールで 1 つ）", async () => {
+    await hitRateLimit();
+
+    const another = createSupabaseFetch(SUPABASE_URL);
+    const res = await another(REFRESH_URL, { method: "POST" });
+
+    expect(res.status).toBe(503);
+    expect(fetchStub).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["JWKS", `${SUPABASE_URL}/auth/v1/.well-known/jwks.json`],
+    ["/user", `${SUPABASE_URL}/auth/v1/user`],
+    ["PKCE の交換", `${SUPABASE_URL}/auth/v1/token?grant_type=pkce`],
+    ["ログアウト", `${SUPABASE_URL}/auth/v1/logout?scope=global`],
+  ])("期限内でも %s の要求は送る", async (_label, url) => {
+    const supabaseFetch = await hitRateLimit();
+
+    const res = await supabaseFetch(url);
+
+    expect(res.status).toBe(200);
+    expect(fetchStub).toHaveBeenCalledTimes(1);
+  });
+
+  it("更新以外の要求の 429 では期限を記録しない", async () => {
+    const supabaseFetch = createSupabaseFetch(SUPABASE_URL);
+    fetchStub.mockResolvedValueOnce(rateLimited());
+    await supabaseFetch(`${SUPABASE_URL}/auth/v1/.well-known/jwks.json`);
+    fetchStub.mockResolvedValue(new Response("{}"));
+
+    const res = await supabaseFetch(REFRESH_URL, { method: "POST" });
+
+    expect(res.status).toBe(200);
+    expect(fetchStub).toHaveBeenCalledTimes(2);
+  });
+});
