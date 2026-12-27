@@ -100,7 +100,7 @@ mise exec java -- java -jar ~/.cache/pantry-panel-alloy/alloy-6.2.0.jar exec -f 
 | `anon` の SELECT のポリシー | 無し | 無し | 無し | 無し（003 のポリシーを 007 で削除） | 無し |
 | 公開 API ロールの権限 | SELECT だけ（013 で INSERT、UPDATE、DELETE、TRUNCATE を取り消した） | 同左 | 同左 | 同左 | 同左 |
 
-`lib/groupdata.als` の `fact Migrations` がこの表で、Go API の接続ロール（`Backend`）はテーブルの持ち主として RLS を通らない。007 のポリシーの副問い合わせ（`SELECT group_id FROM group_members WHERE user_id = auth.uid()`）は同じロールで実行されるので、`group_members` 自身の RLS（010）を通した行で評価する（`policyGroups`）。Realtime（002 で `stock_items` を `supabase_realtime` の publication に入れた）は、購読者のロールが RLS で SELECT できる行の INSERT と UPDATE だけを届けるものとした（`realtimeDelivers`）。DELETE はモデルに入れていない。Supabase Realtime は DELETE のイベントに RLS を当てられず、RLS のあるテーブルでは `old` に主キーだけを入れて、テーブルの購読者全員に届ける。フロントエンド（`frontend/src/lib/useStockItemsRealtime.ts`）は `stock_items` 全体を `event: "*"`、filter 無しで購読しているので、他のグループの在庫が消えても、その行の id を受け取って一覧を取り直す。漏れるのは消えた行の id だけで、名前などの中身は届かない。TRUNCATE は RLS を通らないので、権限だけで決まる（`canWrite`）。
+`lib/groupdata.als` の `fact Migrations` がこの表で、Go API の接続ロール（`Backend`）はテーブルの持ち主として RLS を通らない。007 のポリシーの副問い合わせ（`SELECT group_id FROM group_members WHERE user_id = auth.uid()`）は同じロールで実行されるので、`group_members` 自身の RLS（010）を通した行で評価する（`policyGroups`）。Realtime（002 で `stock_items` を `supabase_realtime` の publication に入れた）は、購読者のロールが RLS で SELECT できる行の INSERT と UPDATE だけを届けるものとした（`realtimeDelivers`）。DELETE はモデルに入れていない。Supabase Realtime は DELETE のイベントに RLS を当てられず、RLS のあるテーブルでは `old` に主キーだけを入れて、テーブルの購読者全員に届ける。フロントエンド（`frontend/src/lib/useStockItemsRealtime.ts`）は `stock_items` 全体を `event: "*"`、filter 無しで購読しているので、他のグループの在庫が消えても、その行の id を受け取って一覧を取り直す。漏れるのは消えた行の id だけで、名前などの中身は届かない（#439）。TRUNCATE は RLS を通らないので、権限だけで決まる（`canWrite`）。
 
 ## 性質
 
@@ -205,7 +205,7 @@ mise exec java -- java -jar ~/.cache/pantry-panel-alloy/alloy-6.2.0.jar exec -f 
 
 ### 今のコードの不具合
 
-1. **グループの削除と招待の受け入れでデッドロックし、片方が 500 になる**（`NoDeadlock_cur`、`NoServerErrorAccept_cur`）
+1. **グループの削除と招待の受け入れでデッドロックし、片方が 500 になる**（`NoDeadlock_cur`、`NoServerErrorAccept_cur`、#431）
 
    ```
    受け入れ  SELECT ... FROM invitations WHERE token = $1 FOR UPDATE      招待の行ロック
@@ -218,7 +218,7 @@ mise exec java -- java -jar ~/.cache/pantry-panel-alloy/alloy-6.2.0.jar exec -f 
 
    既にメンバーの人の受け入れでも起きる（`ON CONFLICT` の確認が、cascade で消されかけの `group_members` の行を待つ）。再現では削除の側が 40P01 になり、受け入れが成功してグループは残った。
 
-2. **グループの削除の途中で在庫が追加されると、削除が 500 になる**（`NoServerErrorDelete_cur`）
+2. **グループの削除の途中で在庫が追加されると、削除が 500 になる**（`NoServerErrorDelete_cur`、#438）
 
    ```
    削除      DELETE FROM stock_items WHERE group_id = $1
@@ -229,7 +229,7 @@ mise exec java -- java -jar ~/.cache/pantry-panel-alloy/alloy-6.2.0.jar exec -f 
 
    READ COMMITTED では 2 文目が新しいスナップショットで確認するので、1 文目のあとにコミットされた行が見える。トランザクションはロールバックされ、グループも在庫も残る。
 
-3. **グループの削除と同時に在庫を追加すると、追加が 500 になる**（`NoServerErrorCreateItem_cur`）
+3. **グループの削除と同時に在庫を追加すると、追加が 500 になる**（`NoServerErrorCreateItem_cur`、#438）
 
    ```
    追加      RequireGroup を通る
@@ -239,9 +239,9 @@ mise exec java -- java -jar ~/.cache/pantry-panel-alloy/alloy-6.2.0.jar exec -f 
 
    削除がグループの行を持っているあいだに `INSERT` が来た場合も、外部キーの確認が待ったあとで 23503 になる。
 
-4. **グループの削除と同時に招待を作ると、作成が 500 になる**（`NoServerErrorCreateInv_cur`）。3 と同じ形で、`CreateInvitation` のハンドラはすべてのエラーを 500 にする
+4. **グループの削除と同時に招待を作ると、作成が 500 になる**（`NoServerErrorCreateInv_cur`、#438）。3 と同じ形で、`CreateInvitation` のハンドラはすべてのエラーを 500 にする
 
-どれもデータは壊れない（`RefIntegrity` は成り立つ）が、利用者にはサーバーエラーに見える。直し方は design.md D6（`Target`）。
+どれもデータは壊れない（`RefIntegrity` は成り立つ）が、利用者にはサーバーエラーに見える。直し方は design.md D6（`Target`）。1 は #431（ロックの順序を一緒に直す）、2〜4 は #438 で直す。
 
 ## 抽象化の前提
 
