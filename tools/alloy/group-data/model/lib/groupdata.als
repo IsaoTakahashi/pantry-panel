@@ -382,8 +382,10 @@ pred canWrite[r: Role, t: Table, op: Op] {
   op = TruncateOp or r in Acl.bypassRls or t not in Acl.rls or r->t->op in Acl.writePolicy
 }
 
--- Supabase Realtime sends a change of a stock_items row to a subscriber only
--- when RLS lets the subscriber's role SELECT the row.
+-- Supabase Realtime sends an INSERT or UPDATE of a stock_items row to a
+-- subscriber only when RLS lets the subscriber's role SELECT the row. DELETE
+-- events are not modeled: Realtime cannot apply RLS to them, and on an RLS
+-- table it sends every subscriber of the table the old primary key only.
 pred realtimeDelivers[r: Role, u: User, i: Item] { i in seenItems[r, u] }
 
 ---------------------------------------------------------------------------
@@ -421,8 +423,8 @@ pred RowsSeenByMembersOnly {
   }
 }
 
--- Realtime never sends a user a stock_items change of a group the user is
--- not a member of.
+-- Realtime never sends a user a stock_items INSERT or UPDATE of a group the
+-- user is not a member of (DELETE is the exception; see realtimeDelivers).
 pred RealtimeOwnGroupsOnly {
   always all u: User, i: Item, r: Anon + Authenticated |
     realtimeDelivers[r, u, i] implies i.itemGroup in members.u
