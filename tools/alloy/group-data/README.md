@@ -30,7 +30,7 @@ mise exec java -- java -jar ~/.cache/pantry-panel-alloy/alloy-6.2.0.jar exec -f 
 ## 決めた仕様（#320、#431 で実装）
 
 - **作る**: グループのメンバーなら誰でも作れる。作るときに参加人数の上限を 1〜10 人で決める。既定は 1 人。有効期限は 7 日間
-- **取り消す**: 招待を作った人と、グループの owner が取り消せる。取り消した招待は期限内でも使えない
+- **取り消す**: 招待を作った人と、グループの owner が取り消せる。招待のグループをアクティブなグループにしたときだけ取り消せる（別のグループの owner は取り消せない）。取り消した招待は期限内でも使えない
 - **受け入れる**: 期限内で、取り消されておらず、参加人数が上限に達していなければ参加できる
 - **既にメンバーの人の受け入れ**: 何も起きず、参加人数に数えない
 - **owner**: アプリの操作だけでは、owner のいないグループはできない。Supabase でのアカウントの削除（`auth.users` への cascade）は対象外で、owner のアカウントが消えるとグループに owner がいなくなる。引き継ぎの機能は作らない
@@ -84,10 +84,10 @@ mise exec java -- java -jar ~/.cache/pantry-panel-alloy/alloy-6.2.0.jar exec -f 
 | 受け入れ `S0` `acceptLockGroup` | 招待の `group_id` を読み、`SELECT 1 FROM groups WHERE id = $1 FOR KEY SHARE` | グループの行に KEY SHARE。削除が行を持てば待ち、そのコミット後は行が無いので 404 |
 | 受け入れ `S1` `acceptLockInv` | `SELECT ... FROM invitations WHERE token = $1 FOR UPDATE` と確認 | 期限切れ・取り消し済みは 410、`use_count` が上限以上なら 409 |
 | 受け入れ `S2` `acceptInsert` | `INSERT ... ON CONFLICT DO NOTHING` | |
-| 受け入れ `S3` `acceptCommit` | 行が入ったときだけ `use_count + 1`、`COMMIT` | |
-| 取り消し `S0` `revokeAuth` | `RequireGroup` と、作った人か owner かの確認 | どちらでもなければ 403 |
+| 受け入れ `S3` `acceptCommit` | 行が入ったとき（`INSERT` の `RowsAffected` が 1 のとき）だけ `use_count + 1`、`COMMIT` | |
+| 取り消し `S0` `revokeAuth` | 招待の `group_id` がアクティブなグループ（`X-Active-Group-ID`）と同じか（`inv.group_id == authInfo.GroupID`）、`RequireGroup`、作った人か owner かの確認 | どれかを満たさなければ 403。`requireGroup[r.by, r.rev.invGroup]` は、アクティブなグループが招待のグループと同じで、`RequireGroup` を通ることを表す |
 | 取り消し `S1` `revokeUpdate` | `UPDATE invitations SET <取り消し> WHERE token = $1`（自動コミット） | 招待の行ロックを取るので、受け入れのトランザクションの終わりを待つ |
-| 削除 `S0` `deleteLock` | owner の確認と `SELECT id FROM groups WHERE id = $1 FOR UPDATE` | 行が無ければ 404 |
+| 削除 `S0` `deleteLock` | owner の確認と `SELECT id FROM groups WHERE id = $1 FOR UPDATE` | 行が無ければ 404。`FOR NO KEY UPDATE` では外部キーの確認の KEY SHARE と衝突せず、不具合 2 の 23503 が戻るので、`FOR UPDATE` にする |
 | 削除 `S1`、`S2` | 今と同じ 2 つの `DELETE` と `COMMIT` | |
 | 在庫の追加、招待の作成 | 23503 を 404 にする | |
 

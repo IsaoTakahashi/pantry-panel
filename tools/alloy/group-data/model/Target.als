@@ -79,8 +79,9 @@ pred acceptCommit[r: AcceptReq] {
 }
 
 ---------------------------------------------------------------------------
--- RevokeInvitation (#431): RequireGroup on the invitation's group, then the
--- creator or an owner; UPDATE invitations SET revoked ... (autocommit).
+-- RevokeInvitation (#431): the invitation's group must be the active group
+-- (inv.group_id == authInfo.GroupID) and pass RequireGroup, then the creator
+-- or an owner; UPDATE invitations SET revoked ... (autocommit).
 ---------------------------------------------------------------------------
 
 pred revokeAuth[r: RevokeReq] {

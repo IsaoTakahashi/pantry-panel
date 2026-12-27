@@ -64,9 +64,9 @@
 
 ### D6. 目標の設定が前提にする実装（実装中に追加）
 `Target` で「500 にならない」を成り立たせるには、ロックの順序とエラーの扱いを決める必要があった（D3・D4 には書いていなかった）。#431 と、下の今のコードの不具合の修正は、この形で実装する。
-- **招待の受け入れ**: `BEGIN` → 招待の `group_id` を読む → `SELECT 1 FROM groups WHERE id = $1 FOR KEY SHARE`（行が無ければ 404）→ `SELECT ... FROM invitations WHERE token = $1 FOR UPDATE` → 期限切れ・取り消し済みなら 410、`use_count` が上限以上なら 409 → `INSERT INTO group_members ... ON CONFLICT DO NOTHING` → 行が入ったときだけ `use_count + 1` → `COMMIT`。グループの行を招待の行より先に取るのは、グループの削除（グループの行 → cascade で招待の行）と順序を揃え、デッドロックを無くすため
-- **招待の取り消し**: `RequireGroup` のあと、作った人か owner でなければ 403。`UPDATE invitations SET 取り消し ... WHERE token = $1`（行ロックを取るので、受け入れのトランザクションの終わりを待つ）
-- **グループの削除**: `BEGIN` → `SELECT id FROM groups WHERE id = $1 FOR UPDATE`（行が無ければ 404）→ `DELETE FROM stock_items` → `DELETE FROM groups` → `COMMIT`。先にグループの行を取るので、そのあいだの在庫・招待の追加は外部キーの確認で待ち、NO ACTION の確認が失敗しない
+- **招待の受け入れ**: `BEGIN` → 招待の `group_id` を読む → `SELECT 1 FROM groups WHERE id = $1 FOR KEY SHARE`（行が無ければ 404）→ `SELECT ... FROM invitations WHERE token = $1 FOR UPDATE` → 期限切れ・取り消し済みなら 410、`use_count` が上限以上なら 409 → `INSERT INTO group_members ... ON CONFLICT DO NOTHING` → 行が入ったとき（この `INSERT` の `RowsAffected` が 1 のとき）だけ `use_count + 1` → `COMMIT`。グループの行を招待の行より先に取るのは、グループの削除（グループの行 → cascade で招待の行）と順序を揃え、デッドロックを無くすため
+- **招待の取り消し**: 招待のグループがアクティブなグループ（`X-Active-Group-ID`）と同じ（`inv.group_id == authInfo.GroupID`）で、`RequireGroup` を通り、作った人か owner であることを確かめる。どれかを満たさなければ 403。グループの一致を確かめないと、グループ A の owner がグループ B の招待を取り消せてしまう（owner の確認がアクティブなグループについてのものになるため）。`UPDATE invitations SET 取り消し ... WHERE token = $1`（行ロックを取るので、受け入れのトランザクションの終わりを待つ）
+- **グループの削除**: `BEGIN` → `SELECT id FROM groups WHERE id = $1 FOR UPDATE`（行が無ければ 404）→ `DELETE FROM stock_items` → `DELETE FROM groups` → `COMMIT`。先にグループの行を取るので、そのあいだの在庫・招待の追加は外部キーの確認で待ち、NO ACTION の確認が失敗しない。ロックは `FOR UPDATE` でなければならない。`FOR NO KEY UPDATE` は外部キーの確認の `KEY SHARE` と衝突しないので、在庫の追加が待たずにコミットし、NO ACTION の確認の 23503（今のコードの不具合 2）が戻ってくる
 - **在庫の追加・招待の作成**: 外部キーの違反（23503、`RequireGroup` のあとにグループが消えた）を 404 にする
 - 代替案: `stock_items.group_id` を `ON DELETE CASCADE` にする（マイグレーションが要る。削除は 1 文になる）、40P01 と 23503 で再試行する（ロックの順序の問題は残る）
 
