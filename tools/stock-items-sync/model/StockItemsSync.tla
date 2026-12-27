@@ -106,10 +106,15 @@ Commit(w) ==
 
 \* --- writes ------------------------------------------------------------------
 
+\* tgt is chosen among the toggles pending and committed now: Masked needs
+\* x.id > t.w.id, so a write that commits before t.w (or after t leaves
+\* toggles) is never hidden, and naming t in it would only split states.
 RemoteWrite ==
     /\ remoteUsed < MaxRemote
     /\ remoteUsed' = remoteUsed + 1
-    /\ \E g \in IF OptimisticOverride /\ MaskNewer THEN SUBSET (1..MaxToggles) ELSE {{}} :
+    /\ \E g \in IF OptimisticOverride /\ MaskNewer
+                    THEN SUBSET {t.id : t \in {u \in toggles : u.st = "committed"}}
+                    ELSE {{}} :
            Commit([id |-> nextId, kind |-> "remote", tgt |-> g])
     /\ UNCHANGED <<shown, optimistic, fetches, latest, lastApplied, appliedBy,
                    mutPending, toggles, mutsUsed, togglesUsed>>

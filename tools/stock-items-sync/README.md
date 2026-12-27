@@ -60,7 +60,7 @@ d=$(mktemp -d) && cp tools/stock-items-sync/model/StockItemsSync.tla "$d/" &&
 | action | 実装 | モデルでの扱い |
 |--------|------|---------------|
 | `Init` | `useStockItems.ts` の `useState(initialItems ?? [])`（106 行目）、メインの取得 effect が初回を飛ばす `consumedInitialItemsRef`（320〜327 行目）、`useStockItemsRealtime.ts` の SUBSCRIBED（49〜55 行目） | 一覧は DB と同じ（SSR の一覧）。最初の SUBSCRIBED の通知が 1 つ待っている |
-| `RemoteWrite` | 他の端末の書き込み | `db` に書き込みを足し、Realtime の通知を 1 つ増やす。`OptimisticOverride` と `MaskNewer` が TRUE のときは、どの切り替えの商品を押した値と逆にするか（`tgt`）を選ぶ |
+| `RemoteWrite` | 他の端末の書き込み | `db` に書き込みを足し、Realtime の通知を 1 つ増やす。`OptimisticOverride` と `MaskNewer` が TRUE のときは、どの切り替えの商品を押した値と逆にするか（`tgt`）を選ぶ。選ぶのは、その時点で保留中でコミット済みの切り替えの中から（`Masked` は `x.id > t.w.id` を求めるので、ほかの切り替えを選んでも隠れる書き込みは変わらず、状態が分かれるだけ） |
 | `MutationCommit` | `handleCreate`（506〜539 行目）、`handleSave`（541〜552 行目）、`handleConfirmDelete`（609〜626 行目）、`handleImageSelect`（640〜656 行目）の API 呼び出しがコミットされる | 応答までは画面が変わらないので、送信とコミットを 1 ステップにした。自分の書き込みにも Realtime の通知が来る |
 | `MutationResponse(w)` | 応答が届き `applyMutation`（491〜504 行目）→ `applyLocal`（223〜239 行目） | 下の `ApplyLocal(w)` |
 | `ApplyLocal(w)` | `applyLocal` の `pending = latestFetchRef > lastAppliedRef`、`lastAppliedRef = ++latestFetchRef`、`setItems((prev) => withOptimisticWantToBuy(update(prev)))`、`pending` なら取り直し。`update` は `stockItemsList.ts` の `addStockItem`（21 行目）/ `replaceStockItem`（25 行目）/ `removeStockItem`（17 行目）で、API の応答（`stock_item_pg.go` の `UPDATE ... RETURNING` の行全体）で商品を置き換える | 同期的なので 1 ステップ。`list = ((shown \ X) ∪ Y) ∪ {w}`、`shown' = list \ Masked(list)`。X は画面にある w より後の書き込みの部分集合（`OverwriteNewer = FALSE` なら空。保留中の切り替えのコミット済みの書き込みは、上書きが値を守るので除く：`Kept`、#424）、Y は画面に無い w より前の書き込みの部分集合。取り直しの種類は `local` |
@@ -204,5 +204,5 @@ TLC の出力の一例:
 楽観的な上書きが空回りしていないことは、fail の `CurrentNoOverwrite` を壊して確かめた（VIEW なし）：
 - `Respond` の上書き（`applyFetched`）だけを外すと、まだ破れる。切り替えの `applyLocal` の上書きが、取得で画面に出た w2 を隠す
 - `ApplyLocal` の上書き（`applyLocal`）だけを外すと、まだ破れる。取得の反映が w2 を隠し、`applyLocal` は取り直さない
-- 両方を外すと pass する（4,231,832 状態、11 秒。`tgt` の分だけ `CurrentNoOverwriteNoMask` より多い）。反例は上書きだけから来ている
+- 両方を外すと pass する（2,888,834 状態、15 秒。`tgt` の分だけ `CurrentNoOverwriteNoMask` より多い）。反例は上書きだけから来ている
 - #424 の `Kept` の経路（保留中の切り替えのコミット済みの書き込みが画面にあり、それより前の自分の変更の応答を待っている状態）に、`Current` で到達する。`OverwriteNewer = TRUE` の設定は #415 で破れるので、`Kept` を外しても判定は変わらない
