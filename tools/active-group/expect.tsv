@@ -1,0 +1,35 @@
+# Expected TLC verdict per config (tools/tla/check.sh). See README.md.
+# <config>	<pass|fail>	<pass: properties the config must check | fail: the property that breaks>
+# Current: the code today, checking every invariant. Known findings #422 (CurrentReloginPush,
+# CurrentOfflinePush): AuthGuard pushes /no-group before a membership answer for the session
+# (NoWrongNoGroup). Once both are fixed it fails on ConfirmedFailureShown (#423,
+# CurrentSkipMismatch); flip it to pass when that is fixed too. SavedConverges (#423) stays in
+# CurrentNoGroupSaved.
+Current	fail	NoWrongNoGroup
+# CurrentHolds: the code today, checking what holds for it (Current stops at its first violation).
+CurrentHolds	pass	TypeOK,NoStaleConfirmed,GroupConverges
+# CurrentFixed: the code today with the four known findings fixed (the targets of their fixes).
+# Every other mechanism holds.
+CurrentFixed	pass	TypeOK,NoStaleConfirmed,ConfirmedFailureShown,NoWrongNoGroup,GroupConverges,SavedConverges
+# Known finding #422: SIGNED_IN reaches a tab whose loading is already false (after SIGNED_OUT or a
+# boot without a session), and AuthGuard pushes /no-group before loadGroups answers.
+CurrentReloginPush	fail	NoWrongNoGroup
+# Known finding #422: /api/groups/me fails while there is no guess; loadGroups applies [] and
+# AuthGuard pushes /no-group.
+CurrentOfflinePush	fail	NoWrongNoGroup
+# Known finding #423: StockItemsClient mounts with SSR initialItems of the cookie's group, which
+# another tab changed; the first run skips the fetch anyway, and when the SUBSCRIBED refetch fails
+# the other group's list stays with no error (ConfirmedFailureShown).
+CurrentSkipMismatch	fail	ConfirmedFailureShown
+# Known finding #423: with no membership, applyGroups keeps the dead id in the cookie and
+# localStorage (SavedConverges).
+CurrentNoGroupSaved	fail	SavedConverges
+# NoSpeculativeRetry: CurrentFixed without the retry effect (#239). A failed guess confirmed with
+# the same id is never fetched again, and nothing is shown.
+NoSpeculativeRetry	fail	ConfirmedFailureShown
+# ConfirmedAtFetchStart: CurrentFixed with the catch reading the confirmation as of the fetch start
+# (round 1 of #239). A confirmation between the start and the catch hides the failure.
+ConfirmedAtFetchStart	fail	ConfirmedFailureShown
+# NoUnconfirmed: CurrentFixed without groupsUnconfirmed for a guess (before #367). A failed
+# /api/groups/me with a guess applies [] and AuthGuard pushes /no-group.
+NoUnconfirmed	fail	NoWrongNoGroup

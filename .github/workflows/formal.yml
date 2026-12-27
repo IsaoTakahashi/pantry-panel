@@ -11,6 +11,7 @@ on:
       - 'tools/auth-session/**'
       - 'tools/wanttobuy-delete/**'
       - 'tools/stock-items-sync/**'
+      - 'tools/active-group/**'
       - '.github/workflows/formal.yml'
       - '.mise.toml'
       - 'backend/handler/stock_item.go'
@@ -21,17 +22,24 @@ on:
       - 'frontend/next.config.ts'
       - 'frontend/src/app/auth/clear-session/route.ts'
       - 'frontend/src/app/invite/page.tsx'
+      - 'frontend/src/app/layout.tsx'
       - 'frontend/src/app/login/page.tsx'
+      - 'frontend/src/app/no-group/page.tsx'
       - 'frontend/src/app/page.tsx'
       - 'frontend/src/app/stock-items/getInitialStockItems.ts'
+      - 'frontend/src/app/stock-items/page.tsx'
       - 'frontend/src/app/stock-items/stockItemsList.ts'
       - 'frontend/src/app/stock-items/StockItemsClient.tsx'
       - 'frontend/src/app/stock-items/useStockItems.ts'
       - 'frontend/src/components/AuthGuard.tsx'
       - 'frontend/src/contexts/AuthContext.tsx'
+      - 'frontend/src/lib/activeGroupCookie.ts'
+      - 'frontend/src/lib/api.ts'
+      - 'frontend/src/lib/authApi.ts'
       - 'frontend/src/lib/authCookie.ts'
       - 'frontend/src/lib/authRedirects.ts'
       - 'frontend/src/lib/jwtClaims.ts'
+      - 'frontend/src/lib/serverAuthBootstrap.ts'
       - 'frontend/src/lib/sessionCookie.ts'
       - 'frontend/src/lib/sessionOutcome.ts'
       - 'frontend/src/lib/supabaseClient.ts'
@@ -108,6 +116,22 @@ jobs:
             sed -n '/^DRIFT/,$p' "$RUNNER_TEMP/check.log" | grep -E '^ {8}[^ ]' | grep -v 'Re-check' |
               while read -r file; do
                 echo "::warning file=${file%% *}::tools/stock-items-sync models this file and it changed; re-check the model, then run tools/tla/check.sh --rehash tools/stock-items-sync"
+              done
+            exit 0
+          fi
+          exit "$status"
+
+      - name: Check active-group
+        # Runs even when an earlier model's step failed, so every verdict shows.
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          status=0
+          tools/tla/check.sh tools/active-group | tee "$RUNNER_TEMP/check.log" || status=${PIPESTATUS[0]}
+          if [ "$status" = 2 ]; then
+            sed -n '/^DRIFT/,$p' "$RUNNER_TEMP/check.log" | grep -E '^ {8}[^ ]' | grep -v 'Re-check' |
+              while read -r file; do
+                echo "::warning file=${file%% *}::tools/active-group models this file and it changed; re-check the model, then run tools/tla/check.sh --rehash tools/active-group"
               done
             exit 0
           fi
