@@ -1,6 +1,6 @@
 ## 1. マイグレーションとテスト
 
-- [x] 1.1 テストを先に書く: Supabase のロールと既定の権限（`GRANT ALL`）を再現し、4 テーブルへの `anon`・`authenticated` の書き込みが拒否されること、`groups` の SELECT が 0 行になること、`public` の全テーブルで RLS が有効なことを確かめる（013 が無い状態で失敗することを確認）
+- [x] 1.1 テストを先に書く: Supabase のロールと既定の権限（`GRANT ALL`）を再現し、5 テーブルへの `anon`・`authenticated` の書き込みが拒否されること、`groups` の SELECT が 0 行になること、`public` の全テーブルで RLS が有効なことを確かめる（013 が無い状態で失敗することを確認）
 - [x] 1.2 `backend/db/migrations/013_restrict_api_role_table_access.sql` を書く（D1〜D3、ロールバックの手順をコメントに書く）
 - [x] 1.3 既存のテストの migration の一覧に 013 を足し、`go test ./...` を通す
 

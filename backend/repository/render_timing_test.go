@@ -4,6 +4,8 @@ import (
 	"context"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgconn"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -58,33 +60,30 @@ func TestRenderTimingsHasNoIdentifyingColumns(t *testing.T) {
 	}, cols, "個人を特定できる列を足すときはこのテストと spec を見直すこと")
 }
 
-// Supabase では anon / authenticated に public スキーマのテーブル権限が自動で付く。
-// それを再現しても、RLS（ポリシーなし）が書き込みと読み取りを止めることを確認する。
+// Supabase では anon / authenticated に public スキーマのテーブル権限が自動で付く（TestMain で再現）。
+// 013 で書き込みの権限は取り消したが、権限が戻っても RLS（ポリシーなし）が書き込みと読み取りを
+// 止めることを確認する。GRANT はトランザクションの中で行い、ロールバックで元に戻す
+// （テーブル全体に GRANT すると 013 の取り消しを打ち消し、他のテストの結果が順序に依存する）。
 func TestRenderTimingsRLSBlocksPublicRoles(t *testing.T) {
 	ctx := context.Background()
 	for _, role := range []string{"anon", "authenticated"} {
 		t.Run(role, func(t *testing.T) {
-			_, err := testPool.Exec(ctx, `DO $$ BEGIN
-				IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '`+role+`') THEN
-					CREATE ROLE `+role+` NOLOGIN;
-				END IF; END $$`)
-			require.NoError(t, err)
-			_, err = testPool.Exec(ctx, "GRANT ALL ON render_timings TO "+role)
-			require.NoError(t, err)
-			_, err = testPool.Exec(ctx, "GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO "+role)
-			require.NoError(t, err)
-
-			// 他テストへ SET ROLE が漏れないよう、専用の接続とトランザクションで行う。
+			// 他テストへ GRANT と SET ROLE が漏れないよう、専用のトランザクションで行う。
 			tx, err := testPool.Begin(ctx)
 			require.NoError(t, err)
 			defer func() { _ = tx.Rollback(ctx) }()
+			_, err = tx.Exec(ctx, "GRANT INSERT ON render_timings TO "+role)
+			require.NoError(t, err)
 			_, err = tx.Exec(ctx, "SET LOCAL ROLE "+role)
 			require.NoError(t, err)
 
 			_, err = tx.Exec(ctx,
 				`INSERT INTO render_timings (fcp_ms, response_start_ms, response_end_ms, device_class, is_standalone, sw_controlled)
 				 VALUES (1, 1, 1, 'mobile', false, false)`)
-			assert.Error(t, err, "INSERT は RLS で拒否される")
+			var pgErr *pgconn.PgError
+			require.ErrorAs(t, err, &pgErr)
+			assert.Equal(t, `new row violates row-level security policy for table "render_timings"`, pgErr.Message,
+				"権限があっても INSERT は RLS で拒否される")
 		})
 	}
 

@@ -51,7 +51,13 @@ func setupAPIAccessFixture(t *testing.T) apiAccessFixture {
 	ctx := context.Background()
 	pool, groupID := setupTestDB(t)
 	f := apiAccessFixture{groupID: groupID, userID: uuid.New()}
-	_, err := pool.Exec(ctx,
+	_, err := pool.Exec(ctx, "TRUNCATE render_timings")
+	require.NoError(t, err)
+	_, err = pool.Exec(ctx,
+		`INSERT INTO render_timings (fcp_ms, response_start_ms, response_end_ms, device_class, is_standalone, sw_controlled)
+		 VALUES (1, 1, 1, 'mobile', false, false)`)
+	require.NoError(t, err)
+	_, err = pool.Exec(ctx,
 		"INSERT INTO group_members (group_id, user_id, role) VALUES ($1, $2, 'owner')", f.groupID, f.userID)
 	require.NoError(t, err)
 	require.NoError(t, pool.QueryRow(ctx,
@@ -80,11 +86,11 @@ func asRole(t *testing.T, role string, sub *uuid.UUID, fn func(tx pgx.Tx) error)
 	return fn(tx)
 }
 
-// snapshotAppTables は 4 テーブルの中身を接続ロール（RLS を通らない）で文字列にする。
+// snapshotAppTables は 5 テーブルの中身を接続ロール（RLS を通らない）で文字列にする。
 func snapshotAppTables(t *testing.T) map[string][]string {
 	t.Helper()
 	out := map[string][]string{}
-	for _, tbl := range []string{"groups", "group_members", "invitations", "stock_items"} {
+	for _, tbl := range []string{"groups", "group_members", "invitations", "stock_items", "render_timings"} {
 		rows, err := testPool.Query(context.Background(),
 			"SELECT t::text FROM "+tbl+" t ORDER BY t::text")
 		require.NoError(t, err)
@@ -139,6 +145,10 @@ func TestAPIRolesCannotWriteAppTables(t *testing.T) {
 				{"update stock_items", "stock_items", "UPDATE stock_items SET name = 'x' WHERE id = $1", []any{f.itemID}},
 				{"delete stock_items", "stock_items", "DELETE FROM stock_items WHERE id = $1", []any{f.itemID}},
 				{"truncate stock_items", "stock_items", "TRUNCATE stock_items", nil},
+				{"insert render_timings", "render_timings", "INSERT INTO render_timings (fcp_ms, response_start_ms, response_end_ms, device_class, is_standalone, sw_controlled) VALUES (1, 1, 1, 'mobile', false, false)", nil},
+				{"update render_timings", "render_timings", "UPDATE render_timings SET fcp_ms = 2", nil},
+				{"delete render_timings", "render_timings", "DELETE FROM render_timings", nil},
+				{"truncate render_timings", "render_timings", "TRUNCATE render_timings", nil},
 			}
 			for _, w := range writes {
 				t.Run(w.name, func(t *testing.T) {

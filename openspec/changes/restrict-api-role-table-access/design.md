@@ -2,7 +2,7 @@
 
 - バックエンド（Go、Lambda）は `DATABASE_URL` の接続ロールで読み書きし、RLS を通らない
 - フロントエンドは Supabase JS を Realtime の購読（`stock_items`）にだけ使い、REST API でテーブルを読み書きしない
-- Supabase は `public` のテーブルに `anon` と `authenticated` の全権限（SELECT・INSERT・UPDATE・DELETE・TRUNCATE・REFERENCES・TRIGGER）を自動で付ける。本番の 4 テーブルもそうなっている
+- Supabase は `public` のテーブルに `anon` と `authenticated` の全権限（SELECT・INSERT・UPDATE・DELETE・TRUNCATE・REFERENCES・TRIGGER）を自動で付ける。本番の 5 テーブルもそうなっている
 - 本番の RLS の状態: `stock_items`・`group_members`・`invitations` は有効で SELECT のポリシーだけ、`groups` は無効、`render_timings` は有効でポリシーなし
 
 ## Goals / Non-Goals
@@ -15,7 +15,6 @@
 **Non-Goals:**
 - SELECT の権限の取り消し（Realtime と RLS のサブクエリが使うため。`groups` は RLS で 0 行になる）
 - 将来作るテーブルの既定の権限（`ALTER DEFAULT PRIVILEGES`）の変更。Supabase の管理するロールの既定に触れるため、この変更では行わず、#320 のモデルで「新しいテーブルに RLS があるか」を検査する方向で扱う
-- `render_timings` の変更（RLS は有効でポリシーなし。今のままで書き込めない）
 
 ## Decisions
 
@@ -23,7 +22,7 @@
 フロントエンドは `groups` を読まないので、許可するポリシーは要らない。必要になったら、そのときに `group_members` と同じ形（自分の所属だけ）で足す。
 
 ### D2. 書き込みの権限も取り消す
-RLS を有効にし忘れたテーブルがあっても書き込めないよう、権限の段階でも塞ぐ。`REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON groups, group_members, invitations, stock_items FROM anon, authenticated`。`REFERENCES` と `TRIGGER` は REST API から使えないので残す（取り消しても害は無いが、変更を最小にする）。
+RLS を有効にし忘れたテーブルがあっても書き込めないよう、権限の段階でも塞ぐ。TRUNCATE は RLS の対象外なので、RLS が有効でポリシーの無い `render_timings` も対象にする。`REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON groups, group_members, invitations, stock_items, render_timings FROM anon, authenticated`。`REFERENCES` と `TRIGGER` は REST API から使えないので残す（取り消しても害は無いが、変更を最小にする）。
 代替案: すべての権限を取り消し、`authenticated` の `stock_items` と `group_members` の SELECT だけ付け直す。より厳しいが、Realtime の動きを本番で確かめ直す範囲が広がるので採らない。
 
 ### D3. ロールが無い環境でも流せる形にする
@@ -44,4 +43,4 @@ testcontainers やローカルには `anon`・`authenticated` のロールが無
 3. 本番で `groups` の RLS が有効になり、権限が取り消されたことを確かめる（Supabase の診断、`information_schema.role_table_grants`）。Realtime が届くことを確かめる
 4. push して PR を作り、CI を通してマージする。#429 に経緯を書く
 
-ロールバック: `ALTER TABLE groups DISABLE ROW LEVEL SECURITY; GRANT INSERT, UPDATE, DELETE, TRUNCATE ON groups, group_members, invitations, stock_items TO anon, authenticated;`
+ロールバック: `ALTER TABLE groups DISABLE ROW LEVEL SECURITY; GRANT INSERT, UPDATE, DELETE, TRUNCATE ON groups, group_members, invitations, stock_items, render_timings TO anon, authenticated;`

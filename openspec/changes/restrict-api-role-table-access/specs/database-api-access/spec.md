@@ -1,18 +1,18 @@
 ## ADDED Requirements
 
 ### Requirement: 公開 API ロールはアプリのテーブルに書き込めない
-`anon` と `authenticated` のロールは、`groups`、`group_members`、`invitations`、`stock_items` に対して INSERT・UPDATE・DELETE・TRUNCATE の権限を持ってはならない（MUST NOT）。書き込みはバックエンドの接続ロールだけが行う SHALL。
+`anon` と `authenticated` のロールは、`groups`、`group_members`、`invitations`、`stock_items`、`render_timings` に対して INSERT・UPDATE・DELETE・TRUNCATE の権限を持ってはならない（MUST NOT）。書き込みはバックエンドの接続ロールだけが行う SHALL。
 
 #### Scenario: anon は書き込めない
-- **WHEN** `anon` ロールで 4 つのテーブルのいずれかに INSERT・UPDATE・DELETE を試みる
+- **WHEN** `anon` ロールで 5 つのテーブルのいずれかに INSERT・UPDATE・DELETE・TRUNCATE を試みる
 - **THEN** PostgreSQL が権限エラーを返し、行は変わらない
 
 #### Scenario: authenticated は書き込めない
-- **WHEN** `authenticated` ロールで 4 つのテーブルのいずれかに INSERT・UPDATE・DELETE を試みる
+- **WHEN** `authenticated` ロールで 5 つのテーブルのいずれかに INSERT・UPDATE・DELETE・TRUNCATE を試みる
 - **THEN** PostgreSQL が権限エラーを返し、行は変わらない
 
 #### Scenario: バックエンドは書き込める
-- **WHEN** バックエンドの接続ロールで 4 つのテーブルに書き込む
+- **WHEN** バックエンドの接続ロールで 5 つのテーブルに書き込む
 - **THEN** 書き込みが成功する
 
 ### Requirement: groups は公開 API ロールから読めない

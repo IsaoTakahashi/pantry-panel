@@ -6,7 +6,7 @@ Supabase では `public` スキーマのテーブルに `anon` と `authenticate
 
 - マイグレーション 013 を追加する
   - `groups` の RLS を有効にする（ポリシーは作らない。`anon` と `authenticated` からは読み書きできなくなる）
-  - `groups`、`group_members`、`invitations`、`stock_items` から、`anon` と `authenticated` の INSERT・UPDATE・DELETE・TRUNCATE を取り消す（RLS が漏れても書き込めないよう、権限でも塞ぐ）
+  - `groups`、`group_members`、`invitations`、`stock_items`、`render_timings` から、`anon` と `authenticated` の INSERT・UPDATE・DELETE・TRUNCATE を取り消す（RLS が漏れても書き込めないよう、権限でも塞ぐ。TRUNCATE は RLS の対象外なので、権限でしか止められない）
   - SELECT は残す（`stock_items` の Realtime と、RLS のポリシーが参照する `group_members` に必要）
 - テストで Supabase のロールと既定の権限を再現し、各テーブルへの書き込みが拒否され、`groups` の SELECT が 0 行になることを確かめる
 - `realtime-sync` の古い要件（`anon` に SELECT のポリシーがある）を、007 以降の実態（ログインユーザーが自分のグループの行だけ SELECT できる）に合わせる
