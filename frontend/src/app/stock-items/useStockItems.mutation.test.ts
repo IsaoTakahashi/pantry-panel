@@ -4,9 +4,11 @@ import {
   createStockItem,
   deleteStockItem,
   fetchStockItems,
+  HttpError,
   updateStockItem,
 } from "@/lib/api";
 import { createGroup, updateGroupName } from "@/lib/authApi";
+import { clearStockItemsPageCache } from "@/lib/stockItemsPageCache";
 import { useStockItemsRealtime } from "@/lib/useStockItemsRealtime";
 import type { StockItem } from "@/types/stockItem";
 import { useStockItems } from "./useStockItems";
@@ -673,6 +675,78 @@ describe("古い一覧を表示中の変更は、全件を取り直して反映�
       "test-token",
       "group-1",
     );
+  });
+});
+
+// Issue #396: 古い表示のマウント時の取得 A の保留中に、変更の後の全件取得や
+// 切り替え失敗後の取り直し B が反映されたら、後から届く A の 403 で一覧を消さない。
+describe("古い一覧を表示中の変更の後に反映した一覧は、マウント時の取得の拒否で消えない", () => {
+  const FIVE_MINUTES = 5 * 60_000;
+  // initialItems は effect の依存なので、描画ごとに作り直さない
+  const staleInitial = [shoyu, sato];
+
+  // vi.mock("@/lib/api") は HttpError の constructor も空にするので status を足す
+  function forbidden() {
+    return Object.assign(new HttpError(403), { status: 403 });
+  }
+
+  function renderStaleWithMountPending() {
+    const mount = deferred<StockItem[]>();
+    vi.mocked(fetchStockItems).mockReturnValueOnce(mount.promise);
+    const onAccessDenied = vi.fn();
+    const renderedAt = Date.now() - FIVE_MINUTES;
+    const rendered = renderHook(() =>
+      useStockItems("test-token", "group-1", vi.fn(), true, staleInitial, {
+        renderedAt,
+        onAccessDenied,
+      }),
+    );
+    return { ...rendered, mount, onAccessDenied };
+  }
+
+  // S-3 (a)
+  it("削除を確定した後の全件取得が反映された後にマウント時の取得が 403 で届いても、一覧を消さない", async () => {
+    const { result, mount, onAccessDenied } = renderStaleWithMountPending();
+    await waitFor(() => expect(result.current.staleAgeMs).not.toBeNull());
+    const latest = [miso, sato];
+    vi.mocked(fetchStockItems).mockResolvedValueOnce(latest);
+    vi.mocked(deleteStockItem).mockResolvedValue(undefined);
+
+    act(() => {
+      result.current.handleDelete(shoyu);
+    });
+    await act(async () => {
+      await result.current.handleConfirmDelete();
+    });
+    expect(result.current.items).toEqual(latest);
+    await act(async () => mount.reject(forbidden()));
+
+    expect(result.current.items).toEqual(latest);
+    expect(result.current.staleAgeMs).toBeNull();
+    expect(clearStockItemsPageCache).not.toHaveBeenCalled();
+    expect(onAccessDenied).not.toHaveBeenCalled();
+  });
+
+  // S-3 (b)
+  it("買いたいの切り替えが失敗した後の取り直しが反映された後にマウント時の取得が 403 で届いても、一覧を消さない", async () => {
+    const { result, mount, onAccessDenied } = renderStaleWithMountPending();
+    await waitFor(() => expect(result.current.staleAgeMs).not.toBeNull());
+    const refetch = deferred<StockItem[]>();
+    vi.mocked(fetchStockItems).mockReturnValueOnce(refetch.promise);
+    vi.mocked(updateStockItem).mockRejectedValueOnce(new Error("HTTP 500"));
+
+    await act(async () => {
+      await result.current.handleToggleWantToBuy(sato);
+    });
+    expect(fetchStockItems).toHaveBeenCalledTimes(2);
+    await act(async () => refetch.resolve(serverList));
+    expect(result.current.items).toEqual(serverList);
+    await act(async () => mount.reject(forbidden()));
+
+    expect(result.current.items).toEqual(serverList);
+    expect(result.current.staleAgeMs).toBeNull();
+    expect(clearStockItemsPageCache).not.toHaveBeenCalled();
+    expect(onAccessDenied).not.toHaveBeenCalled();
   });
 });
 

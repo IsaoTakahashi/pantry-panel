@@ -245,22 +245,28 @@ export function useStockItems(
   // （圏外など）一覧と印を残し、ページ全体のエラーにしない。401 はトークンを
   // 1 回更新して取り直し、通れば反映する。更新が圏外で失敗したときも残す。
   // 更新を拒否された・更新後も 401・403 なら保存済みの一覧を消す。
+  // fetchId は拒否された元の取得の番号。それより後に始めた取得が反映済みなら
+  // 認証・所属は確かめられているので、入口・更新の後・取り直しの失敗の後で
+  // 捨てる。取り直しの失敗も、取り直しの番号ではなく元の番号で比べる（#396, D1）。
   const handleStaleRejection = useCallback(
-    async (err: unknown, groupId: string): Promise<void> => {
+    async (err: unknown, groupId: string, fetchId: number): Promise<void> => {
+      if (fetchId < lastAppliedRef.current) return;
       let rejection = err;
       if (isAccessDenied(rejection) && rejection.status === 401) {
         const refreshed = await refreshAccessToken();
+        if (fetchId < lastAppliedRef.current) return;
         if (refreshed.kind === "offline") return;
         if (refreshed.kind === "refreshed") {
-          const fetchId = ++latestFetchRef.current;
+          const retryId = ++latestFetchRef.current;
           try {
             applyFetched(
-              fetchId,
+              retryId,
               groupId,
               await fetchStockItems(refreshed.token, groupId),
             );
             return;
           } catch (retryErr) {
+            if (fetchId < lastAppliedRef.current) return;
             rejection = retryErr;
           }
         }
@@ -354,7 +360,7 @@ export function useStockItems(
       .catch(async (err) => {
         if (cancelled) return;
         if (isStaleFetch) {
-          await handleStaleRejection(err, effectiveGroupId);
+          await handleStaleRejection(err, effectiveGroupId, fetchId);
           return;
         }
         // 新しい取得がすでに反映済みなら、この古い取得の失敗は見せない。
@@ -427,7 +433,7 @@ export function useStockItems(
           if (!disposed) applyFetched(fetchId, groupId, data);
         })
         .catch((err) => {
-          if (!disposed) return handleStaleRejection(err, groupId);
+          if (!disposed) return handleStaleRejection(err, groupId, fetchId);
         })
         .finally(() => {
           staleRefetchInFlightRef.current = false;
