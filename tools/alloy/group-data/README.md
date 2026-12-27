@@ -131,7 +131,7 @@ mise exec java -- java -jar ~/.cache/pantry-panel-alloy/alloy-6.2.0.jar exec -f 
 
 権限と RLS の性質（`AccessControl`）は、コミット済みの行だけで決まる。初期状態は `Integrity` を満たす任意の行で、到達できる状態はどれも `Integrity` を満たす（`Integrity_*` で検査）ので、初期状態だけを検査すれば到達できるすべての状態を覆う。`fact Migrations` が権限と RLS の表（`Acl`）を固定するので、`AccessControl_*` は実際には `Acl` の表と行の関係についての静的な検査になる。この検査に意味があることは、表を変える変異 M11〜M13 で反例が出ることで確かめている。`TwoGroupsOneMember_tgt` が、その初期状態に 2 つのグループの在庫と招待があり、片方だけのメンバーがいる場合を含むことを確かめる。
 
-時間は Apple M シリーズの手元で SAT4J（`check.sh` の既定）を使ったもの。`check.sh` 全体（モデルごとに 1 つの JVM で全コマンドを続けて実行）で `Current` が約 30 秒（2026-12-27 に 26 秒）、`Target` が 140〜180 秒（同 137 秒）、合わせて約 3 分。下の表の時間は 1 つのコマンドだけを `-c` で実行したときのもので、JVM の起動と翻訳を毎回含むので、足すと `check.sh` 全体の時間より長い（`Current` で約 40 秒）。GitHub Actions の runner ではこれより遅くなりうるので、job の `timeout-minutes` は 15 にした。
+時間は Apple M シリーズの手元で SAT4J（`check.sh` の既定）を使ったもの。`check.sh` 全体（モデルごとに 1 つの JVM で全コマンドを続けて実行）で `Current` が 26 秒、`Target` が 137 秒、合わせて約 3 分（2026-12-27）。下の表の時間はコマンドごとの目安で、足しても `check.sh` 全体の時間にはならない（`Current` で約 40 秒）。1 秒未満のものも「1 秒」と書いているうえ、コマンドを 1 つだけ実行すると JVM の起動などで約 1 秒かかる（`AccessControl_cur` だけで 1.3 秒）。GitHub Actions の runner ではこれより遅くなりうるので、job の `timeout-minutes` は 15 にした。
 
 ### `Current.als`
 
