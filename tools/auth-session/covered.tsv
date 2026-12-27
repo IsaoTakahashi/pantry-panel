@@ -8,7 +8,7 @@ frontend/src/app/login/page.tsx	ed29e547776c67d2d7266e92806f62339c821e06
 frontend/src/app/page.tsx	22af74c4434ca36ab9cfcb5794390040a4440fab
 frontend/src/app/stock-items/getInitialStockItems.ts	9abe3a683dcdd67fea064ba2f7bdc5580c66f2b4
 frontend/src/app/stock-items/StockItemsClient.tsx	e1f9d7ea9fa26f39433fcbfa6ab014c57908ed2e
-frontend/src/app/stock-items/useStockItems.ts	440f157c72a0abe543c528276515aa4bf4425117
+frontend/src/app/stock-items/useStockItems.ts	9ec596358274d32168a03553a79c81e8f22bfce2
 frontend/src/components/AuthGuard.tsx	cde5dd625c79f06a38cd72c1eaa8e8223e912654
 frontend/src/contexts/AuthContext.tsx	d1b096ecc13e21d1f0e027fd2f33e9bd49096c6d
 frontend/src/lib/authCookie.ts	453c87a54b82f8b5ae5f3d0ff6137b27fb1d2ba8
@@ -16,5 +16,7 @@ frontend/src/lib/authRedirects.ts	2f3159eb8aec5bf4bcf10b3338abdc23667fe6c6
 frontend/src/lib/jwtClaims.ts	e5a10f71aabc86e6d7f501078d9431f5c73455ed
 frontend/src/lib/sessionCookie.ts	265a40a47120e77c169f30b2e6c49441d535fb3a
 frontend/src/lib/sessionOutcome.ts	c1e0586d531a0dc1d3edbb96ff1cbf5f4bdb7e23
-frontend/src/lib/supabaseClient.ts	5ba45116156febc9f4c7667ae8c2e228624af76a
-frontend/src/middleware.ts	8021fbd871f9e77d847491a428ca7e5313b4dc7c
+frontend/src/lib/supabaseClient.ts	cde6e410615dcf5e02f4e3ec96f6bc9abcaa4de6
+frontend/src/lib/supabaseFetch.ts	0b15a21e69050bdbccc40405a14c308d34194f50
+frontend/src/lib/supabaseServerClient.ts	89f20d86083ef3bef286420da31085409eb575b7
+frontend/src/middleware.ts	40114ebda5e2c3854a0b302b0d2821ecffe3eb2c
