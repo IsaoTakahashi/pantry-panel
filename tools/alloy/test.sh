@@ -173,6 +173,26 @@ run_case "no mise stops before Alloy (exit 3)" 3 \
   -- env ALLOY_MISE="$WORK/no-such-mise" "$CHECK" "$TESTDATA/verdicts"
 no_verdicts "no mise"
 
+# A mise that makes Alloy's exec run only the first command, as when the JVM
+# dies part way: the receipt then holds fewer commands than the model has.
+cat >"$WORK/partial-mise" <<'EOF'
+#!/usr/bin/env bash
+args=()
+seen=0
+for a in "$@"; do
+  args+=("$a")
+  if [ "$a" = exec ]; then
+    seen=$((seen + 1))
+    [ "$seen" = 2 ] && args+=(-c 0)
+  fi
+done
+exec mise "${args[@]}"
+EOF
+chmod +x "$WORK/partial-mise"
+run_case "run that stops part way (exit 1)" 1 \
+  '^OK +Verdicts/Bounded' '^DIFF +Verdicts: error, Alloy exited 0 after 1 of 4' \
+  -- env ALLOY_MISE="$WORK/partial-mise" "$CHECK" "$TESTDATA/verdicts"
+
 run_case "model dir without covered.tsv (exit 3)" 3 \
   -- "$CHECK" "$TESTDATA"
 

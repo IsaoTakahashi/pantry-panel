@@ -110,8 +110,9 @@ for file in "${models[@]}"; do
   log="$OUT_DIR/$model.log"
   start=$SECONDS
   # mise exec -C runs from the repo root to pick up .mise.toml's java, so every path is absolute.
+  alloy=0
   "$MISE" exec -C "$REPO" java -- java --enable-native-access=ALL-UNNAMED -jar "$JAR" \
-    exec -f -s "$SOLVER" -o "$out" "$file" >"$log" 2>&1 || true
+    exec -f -s "$SOLVER" -o "$out" "$file" >"$log" 2>&1 || alloy=$?
   secs=$((SECONDS - start))
   if [ ! -f "$out/receipt.json" ]; then
     echo "DIFF  $model: error, Alloy wrote no receipt (does the model compile?) — ${secs}s — log: $log"
@@ -126,6 +127,10 @@ for file in "${models[@]}"; do
   [ "$ran" = "$listed" ] ||
     die "$model: Alloy ran $ran command(s) but receipt.json lists $listed; give every command its own name"
   [ "$listed" -gt 0 ] || die "$model: the model has no commands"
+  # The commands the model declares, to catch a run that stopped part way.
+  declared=$("$MISE" exec -C "$REPO" java -- java --enable-native-access=ALL-UNNAMED -jar "$JAR" \
+    commands "$file" 2>/dev/null | grep -cE '^[0-9]+ \. (Check|Run) ' || true)
+  diffs=0
   while read -r cmd type got expects; do
     case "$expects" in
       0) want=UNSAT ;;
@@ -137,9 +142,17 @@ for file in "${models[@]}"; do
       echo "OK    $model/$cmd: $type $got (expect $expects)"
     else
       echo "DIFF  $model/$cmd: $type $got (expect $expects) — instance in $out"
+      diffs=$((diffs + 1))
       status=1
     fi
   done <<<"$rows"
+  # Alloy exits non-zero when a verdict differs from its expect. Non-zero with
+  # every verdict matching, or fewer commands run than declared, means the run
+  # did not finish (the JVM died, say), so the verdicts above are not all of them.
+  if [ "$ran" != "$declared" ] || { [ "$alloy" != 0 ] && [ "$diffs" = 0 ]; }; then
+    echo "DIFF  $model: error, Alloy exited $alloy after $ran of $declared command(s) — log: $log"
+    status=1
+  fi
   echo "      $model: $listed command(s), ${secs}s"
 done
 echo "check: Alloy logs and instances in $OUT_DIR"
