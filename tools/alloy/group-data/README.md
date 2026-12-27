@@ -32,7 +32,7 @@ mise exec java -- java -jar ~/.cache/pantry-panel-alloy/alloy-6.2.0.jar exec -f 
 - **作る**: グループのメンバーなら誰でも作れる。作るときに参加人数の上限を 1〜10 人で決める。既定は 1 人。有効期限は 7 日間
 - **取り消す**: 招待を作った人と、グループの owner が取り消せる。招待のグループをアクティブなグループにしたときだけ取り消せる（別のグループの owner は取り消せない）。取り消した招待は期限内でも使えない
 - **受け入れる**: 期限内で、取り消されておらず、参加人数が上限に達していなければ参加できる
-- **既にメンバーの人の受け入れ**: 何も起きず、参加人数に数えない
+- **既にメンバーの人の受け入れ**: 何も変えずに成功する。参加人数に数えず、招待が期限切れ・取り消し済み・上限に達していても 409・410 にしない
 - **owner**: アプリの操作だけでは、owner のいないグループはできない。Supabase でのアカウントの削除（`auth.users` への cascade）は対象外で、owner のアカウントが消えるとグループに owner がいなくなる。引き継ぎの機能は作らない
 - **グループの削除**: グループのメンバー・招待・在庫はすべて消える。削除と同時に在庫の追加や招待の受け入れが起きても、サーバーエラー（500）にならず、成功か決まったエラーで終わる
 
@@ -82,8 +82,8 @@ mise exec java -- java -jar ~/.cache/pantry-panel-alloy/alloy-6.2.0.jar exec -f 
 | 段階 | 実装する SQL | モデルでの扱い |
 |------|------|------|
 | 受け入れ `S0` `acceptLockGroup` | 招待の `group_id` を読み、`SELECT 1 FROM groups WHERE id = $1 FOR KEY SHARE` | グループの行に KEY SHARE。削除が行を持てば待ち、そのコミット後は行が無いので 404 |
-| 受け入れ `S1` `acceptLockInv` | `SELECT ... FROM invitations WHERE token = $1 FOR UPDATE` と確認 | 期限切れ・取り消し済みは 410、`use_count` が上限以上なら 409 |
-| 受け入れ `S2` `acceptInsert` | `INSERT ... ON CONFLICT DO NOTHING` | |
+| 受け入れ `S1` `acceptLockInv` | `SELECT ... FROM invitations WHERE token = $1 FOR UPDATE`、そのユーザーの `group_members` の行の確認、招待の確認 | 既にメンバーなら（コミット済みの行で判断）何も変えずに成功。そうでなければ、期限切れ・取り消し済みは 410、`use_count` が上限以上なら 409 |
+| 受け入れ `S2` `acceptInsert` | `INSERT ... ON CONFLICT DO NOTHING` | 同じユーザーが同じグループの別の招待で行を入れかけていれば、そのコミットを待ち、行を入れない。`S3` で使った回数を数えずに成功する |
 | 受け入れ `S3` `acceptCommit` | 行が入ったとき（`INSERT` の `RowsAffected` が 1 のとき）だけ `use_count + 1`、`COMMIT` | |
 | 取り消し `S0` `revokeAuth` | 招待の `group_id` がアクティブなグループ（`X-Active-Group-ID`）と同じか（`inv.group_id == authInfo.GroupID`）、`RequireGroup`、作った人か owner かの確認 | どれかを満たさなければ 403。`requireGroup[r.by, r.rev.invGroup]` は、アクティブなグループが招待のグループと同じで、`RequireGroup` を通ることを表す |
 | 取り消し `S1` `revokeUpdate` | `UPDATE invitations SET <取り消し> WHERE token = $1`（自動コミット） | 招待の行ロックを取るので、受け入れのトランザクションの終わりを待つ |
@@ -116,6 +116,7 @@ mise exec java -- java -jar ~/.cache/pantry-panel-alloy/alloy-6.2.0.jar exec -f 
 | `RequireGroupMatchesRls` | `RequireGroup` がグループ g を許す ⇔ RLS が g の在庫を見せる |
 | `LimitRespected` | 招待で増えたメンバーの数が、招待の上限を超えない（同時の受け入れを含む） |
 | `UsesCountNewMembers` | `use_count` は招待で増えたメンバーの数と等しい（既にメンバーの人の受け入れを数えない） |
+| `MemberAcceptNoop` | 既にメンバーの人の受け入れは、招待が期限切れ・取り消し済み・上限に達していても成功し、メンバーも招待の `use_count` も変えない |
 | `RevokeStopsJoins` | 拒否（403）されなかった取り消しのリクエストが終わったあとは、その招待で参加する人はいない |
 | `RevokeByCreatorOrOwner` | 招待を取り消せるのは、作った人とグループの owner だけ |
 | `NoDeadlock` | 待ちの輪ができない |
@@ -131,7 +132,7 @@ mise exec java -- java -jar ~/.cache/pantry-panel-alloy/alloy-6.2.0.jar exec -f 
 
 権限と RLS の性質（`AccessControl`）は、コミット済みの行だけで決まる。初期状態は `Integrity` を満たす任意の行で、到達できる状態はどれも `Integrity` を満たす（`Integrity_*` で検査）ので、初期状態だけを検査すれば到達できるすべての状態を覆う。`fact Migrations` が権限と RLS の表（`Acl`）を固定するので、`AccessControl_*` は実際には `Acl` の表と行の関係についての静的な検査になる。この検査に意味があることは、表を変える変異 M11〜M13 で反例が出ることで確かめている。`TwoGroupsOneMember_tgt` が、その初期状態に 2 つのグループの在庫と招待があり、片方だけのメンバーがいる場合を含むことを確かめる。
 
-時間は Apple M シリーズの手元で SAT4J（`check.sh` の既定）を使ったもの。`check.sh` 全体（モデルごとに 1 つの JVM で全コマンドを続けて実行）で `Current` が 26 秒、`Target` が 137 秒、合わせて約 3 分（2026-12-27）。下の表の時間はコマンドごとの目安で、足しても `check.sh` 全体の時間にはならない（`Current` で約 40 秒）。1 秒未満のものも「1 秒」と書いているうえ、コマンドを 1 つだけ実行すると JVM の起動などで約 1 秒かかる（`AccessControl_cur` だけで 1.3 秒）。GitHub Actions の runner ではこれより遅くなりうるので、job の `timeout-minutes` は 15 にした。
+時間は Apple M シリーズの手元で SAT4J（`check.sh` の既定）を使ったもの。`check.sh` 全体（モデルごとに 1 つの JVM で全コマンドを続けて実行）で `Current` が 27 秒、`Target` が 145 秒、合わせて約 3 分（2026-12-27）。下の表の時間はコマンドごとの目安で、足しても `check.sh` 全体の時間にはならない（`Current` で約 40 秒）。1 秒未満のものも「1 秒」と書いているうえ、コマンドを 1 つだけ実行すると JVM の起動などで約 1 秒かかる（`AccessControl_cur` だけで 1.3 秒）。GitHub Actions の runner ではこれより遅くなりうるので、job の `timeout-minutes` は 15 にした。
 
 ### `Current.als`
 
@@ -164,16 +165,19 @@ mise exec java -- java -jar ~/.cache/pantry-panel-alloy/alloy-6.2.0.jar exec -f 
 | `IntegrityCreateGroup_tgt` | グループの作成・招待の作成・受け入れ・在庫の追加を 1 つずつ | 12 | 0 | | 5 秒 |
 | `AccessControl_tgt` | なし（初期状態） | 1 | 0 | | 1 秒 |
 | `UniqueItemNames_tgt` | 削除 1、在庫の追加 2（名前は 1 つ） | 10 | 0 | | 1 秒 |
-| `LimitRespected_tgt` | 受け入れ 2（ユーザー 4） | 11 | 0 | | 4 秒 |
+| `LimitRespected_tgt` | 受け入れ 2（ユーザー 4） | 11 | 0 | | 5 秒 |
 | `UsesCountNewMembers_tgt` | 受け入れ 2（ユーザー 4） | 11 | 0 | | 8 秒 |
-| `RevokeStopsJoins_tgt` | 取り消し 1、受け入れ 2 | 13 | 0 | | 24 秒 |
+| `MemberAcceptNoop_tgt` | 取り消し 1、受け入れ 2（ユーザー 4） | 13 | 0 | | 12 秒 |
+| `RevokeStopsJoins_tgt` | 取り消し 1、受け入れ 2 | 13 | 0 | | 16 秒 |
 | `RevokeByCreatorOrOwner_tgt` | 取り消し 1、受け入れ 2 | 13 | 0 | | 2 秒 |
 | `NoServerErrorAccept_tgt` | 受け入れ 2、削除 1 | 14 | 0 | | 62 秒 |
 | `NoServerErrorRevoke_tgt` | 受け入れ 1、取り消し 1、削除 1 | 12 | 0 | | 8 秒 |
 | `NoServerErrorInsert_tgt` | 削除 2、在庫の追加 1、招待の作成 1 | 13 | 0 | | 21 秒 |
 | `TwoGroupsOneMember_tgt`（`run`） | なし | 1 | 1 | 1 | 1 秒 |
 | `TwoAcceptsOneJoins_tgt`（`run`） | 受け入れ 2 | 11 | 1 | 7 | 1 秒 |
-| `MemberAcceptKeepsSlot_tgt`（`run`） | 受け入れ 2 | 11 | 1 | 9 | 2 秒 |
+| `MemberAcceptKeepsSlot_tgt`（`run`） | 受け入れ 2 | 11 | 1 | 7 | 2 秒 |
+| `MemberAcceptsFullLink_tgt`（`run`） | 受け入れ 1 | 7 | 1 | 3 | 1 秒 |
+| `MemberAcceptsRevokedLink_tgt`（`run`） | 取り消し 1、受け入れ 1 | 9 | 1 | 5 | 1 秒 |
 | `LimitTwoAdmitsTwo_tgt`（`run`） | 受け入れ 2 | 11 | 1 | 9 | 1 秒 |
 | `RevokeWaitsForAccept_tgt`（`run`） | 取り消し 1、受け入れ 1 | 9 | 1 | 7 | 1 秒 |
 | `RevokedLinkRefused_tgt`（`run`） | 取り消し 1、受け入れ 1 | 9 | 1 | 5 | 2 秒 |
@@ -265,7 +269,7 @@ mise exec java -- java -jar ~/.cache/pantry-panel-alloy/alloy-6.2.0.jar exec -f 
 
 ### 到達できること（CI で検査する `run`）
 
-`Target.als` の `run` は、検査が前提にする場面が実際に起きることを確かめる（どれも `expect 1`）。上限 1 の招待を 2 人が同時に受け入れ、後の人が前の人のロックを待って 409 になる（`TwoAcceptsOneJoins_tgt`）。既にメンバーの人の受け入れのあとも上限 1 の招待で 1 人参加できる（`MemberAcceptKeepsSlot_tgt`）。上限 2 で 2 人参加できる（`LimitTwoAdmitsTwo_tgt`）。取り消しが受け入れのロックを待つ（`RevokeWaitsForAccept_tgt`）。取り消しのあとの受け入れは 410（`RevokedLinkRefused_tgt`）。作った人でも owner でもないメンバーの取り消しは 403（`OthersRevokeRefused_tgt`）。削除が受け入れの KEY SHARE を待ち、両方とも成功する（`DeleteWaitsForAccept_tgt`）。受け入れが削除を待ち、404 になる（`AcceptAfterDelete404_tgt`）。削除と競合した在庫の追加が 404 になる（`CreateItemAfterDelete404_tgt`）。メンバー・招待・在庫のあるグループを削除できる（`DeleteRemovesAll_tgt`）。`Current.als` の `run` 4 つは、受け入れ・期限切れ・削除・在庫の追加の成功の経路が起きることを確かめる。
+`Target.als` の `run` は、検査が前提にする場面が実際に起きることを確かめる（どれも `expect 1`）。上限 1 の招待を 2 人が同時に受け入れ、後の人が前の人のロックを待って 409 になる（`TwoAcceptsOneJoins_tgt`）。既にメンバーの人の受け入れのあとも上限 1 の招待で 1 人参加できる（`MemberAcceptKeepsSlot_tgt`）。既にメンバーの人は、上限に達した招待（`MemberAcceptsFullLink_tgt`）や取り消し済みの招待（`MemberAcceptsRevokedLink_tgt`）でも成功する。上限 2 で 2 人参加できる（`LimitTwoAdmitsTwo_tgt`）。取り消しが受け入れのロックを待つ（`RevokeWaitsForAccept_tgt`）。取り消しのあとの受け入れは 410（`RevokedLinkRefused_tgt`）。作った人でも owner でもないメンバーの取り消しは 403（`OthersRevokeRefused_tgt`）。削除が受け入れの KEY SHARE を待ち、両方とも成功する（`DeleteWaitsForAccept_tgt`）。受け入れが削除を待ち、404 になる（`AcceptAfterDelete404_tgt`）。削除と競合した在庫の追加が 404 になる（`CreateItemAfterDelete404_tgt`）。メンバー・招待・在庫のあるグループを削除できる（`DeleteRemovesAll_tgt`）。`Current.als` の `run` 4 つは、受け入れ・期限切れ・削除・在庫の追加の成功の経路が起きることを確かめる。
 
 ### 変異（CI では動かさない）
 
@@ -273,9 +277,9 @@ mise exec java -- java -jar ~/.cache/pantry-panel-alloy/alloy-6.2.0.jar exec -f 
 
 | 変異 | 検査 | 結果（反例の長さ） |
 |------|------|------|
-| M1 上限の確認を招待のロックの前（グループの行を取る段階）に移す | `LimitRespected_tgt` | 破れる（9 状態）。2 人が両方とも上限の前の `use_count` を読む |
+| M1 上限の確認を招待のロックの前（グループの行を取る段階）に移す（メンバーでない人だけ） | `LimitRespected_tgt` | 破れる（9 状態）。2 人が両方とも上限の前の `use_count` を読む |
 | M2 受け入れで取り消しを確認しない | `RevokeStopsJoins_tgt` | 破れる（7） |
-| M3 既にメンバーの人の受け入れでも `use_count` を増やす（今のコード） | `UsesCountNewMembers_tgt` | 破れる（5） |
+| M3 `INSERT` で行が入らなくても `use_count` を増やす（今のコード） | `UsesCountNewMembers_tgt` | 破れる（9）。同じユーザーが同じグループの 2 つの招待を同時に受け入れ、後の `INSERT` が前の行のコミットを待つ（既にメンバーの人は `S1` で終わるので、この経路でだけ起きる） |
 | M4 受け入れでグループの行を先に取らない（今のコードの順序） | `NoServerErrorAccept_tgt` | 破れる（6）。デッドロックで 500 |
 | M5 グループの削除でグループの行を先に取らない（今のコード） | `NoServerErrorInsert_tgt` | 破れる（6）。NO ACTION の確認で 500 |
 | M6 在庫の追加で 23503 を 500 にする（今のコード） | `NoServerErrorInsert_tgt` | 破れる（6） |
@@ -289,5 +293,7 @@ mise exec java -- java -jar ~/.cache/pantry-panel-alloy/alloy-6.2.0.jar exec -f 
 | M13 007 の元の `group_members` のポリシー（自分のグループのメンバーの行） | 一般で `RowsSeenByMembersOnly` | 破れる（1）。他のメンバーの行も見える（`RequireGroupMatchesRls` は成り立つ） |
 | M14 在庫の追加で名前の重複を確かめない | `UniqueItemNames_tgt` | 破れる（3） |
 | M15 グループの削除の cascade が招待の行ロックを待たない | `NoServerErrorAccept_tgt` | 成り立つ。`Target` では受け入れがグループの行の KEY SHARE を先に持つので、削除は受け入れの終わりまでグループの行を取れず、招待の行ロックを待つ場面に来ない。今のコードではこの待ちがデッドロックの片側になる |
+| M16 既にメンバーかの確認を、期限切れ・取り消し・上限の確認のあとにする | `MemberAcceptNoop_tgt` | 破れる（3）。既にメンバーの人が期限切れ・取り消し済み・上限に達した招待で 410・409 になる |
+| M17 既にメンバーの人の受け入れで `use_count` を増やす | `MemberAcceptNoop_tgt` | 破れる（3） |
 
 変異のスクリプトは残していない。モデルを変えたら、同じ変異を手で入れて確かめ直す。
