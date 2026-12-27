@@ -528,3 +528,254 @@ describe("古い一覧の取得が圏外で失敗したあと通信が戻った�
     expect(clearStockItemsPageCache).toHaveBeenCalledTimes(1);
   });
 });
+
+// Issue #396: 古い表示用の取得 A より後に始めた取得 B がすでに反映済みなら、
+// A の拒否（403、更新後も 401、更新の拒否）で一覧を消さない。
+describe("新しい一覧を反映した後に届いた古い取得の拒否", () => {
+  type Rendered = ReturnType<typeof renderStale>;
+
+  function expectKept(
+    result: Rendered["result"],
+    onAccessDenied: Rendered["onAccessDenied"],
+  ) {
+    expect(result.current.items).toEqual(latestItems);
+    expect(result.current.staleAgeMs).toBeNull();
+    expect(clearStockItemsPageCache).not.toHaveBeenCalled();
+    expect(onAccessDenied).not.toHaveBeenCalled();
+  }
+
+  function expectCleared(
+    result: Rendered["result"],
+    onAccessDenied: Rendered["onAccessDenied"],
+  ) {
+    expect(result.current.items).toEqual([]);
+    expect(clearStockItemsPageCache).toHaveBeenCalledTimes(1);
+    expect(onAccessDenied).toHaveBeenCalledTimes(1);
+    expect(onAccessDenied).toHaveBeenCalledWith(403);
+  }
+
+  // S-1
+  it("Realtime の再取得が反映された後にマウント時の取得が 403 で届いても、一覧を消さない", async () => {
+    const mount = deferred<StockItem[]>();
+    const realtime = deferred<StockItem[]>();
+    vi.mocked(fetchStockItems)
+      .mockReturnValueOnce(mount.promise)
+      .mockReturnValueOnce(realtime.promise);
+    const onChange = captureRealtimeCallback();
+    const { result, onAccessDenied } = renderStale();
+    await waitFor(() => expect(fetchStockItems).toHaveBeenCalledTimes(1));
+
+    act(() => onChange()?.());
+    await act(async () => realtime.resolve(latestItems));
+    expect(result.current.items).toEqual(latestItems);
+    await act(async () => mount.reject(new HttpError(403)));
+
+    expectKept(result, onAccessDenied);
+  });
+
+  // S-2
+  it("online の取り直しが反映された後にマウント時の取得が 403 で届いても、一覧を消さない", async () => {
+    const mount = deferred<StockItem[]>();
+    const retry = deferred<StockItem[]>();
+    vi.mocked(fetchStockItems)
+      .mockReturnValueOnce(mount.promise)
+      .mockReturnValueOnce(retry.promise);
+    const { result, onAccessDenied } = renderStale();
+    await waitFor(() => expect(fetchStockItems).toHaveBeenCalledTimes(1));
+
+    await act(async () => {
+      window.dispatchEvent(new Event("online"));
+    });
+    expect(fetchStockItems).toHaveBeenCalledTimes(2);
+    await act(async () => retry.resolve(latestItems));
+    expect(result.current.items).toEqual(latestItems);
+    await act(async () => mount.reject(new HttpError(403)));
+
+    expectKept(result, onAccessDenied);
+  });
+
+  // S-4
+  it("Realtime の再取得が反映された後にマウント時の取得が 401 で届いても、更新せず一覧を消さない", async () => {
+    const mount = deferred<StockItem[]>();
+    const realtime = deferred<StockItem[]>();
+    vi.mocked(fetchStockItems)
+      .mockReturnValueOnce(mount.promise)
+      .mockReturnValueOnce(realtime.promise);
+    vi.mocked(refreshAccessToken).mockResolvedValue({ kind: "denied" });
+    const onChange = captureRealtimeCallback();
+    const { result, onAccessDenied } = renderStale();
+    await waitFor(() => expect(fetchStockItems).toHaveBeenCalledTimes(1));
+
+    act(() => onChange()?.());
+    await act(async () => realtime.resolve(latestItems));
+    await act(async () => mount.reject(new HttpError(401)));
+
+    expectKept(result, onAccessDenied);
+    expect(refreshAccessToken).not.toHaveBeenCalled();
+  });
+
+  // S-5
+  it("401 の更新を待つ間に Realtime の再取得が反映されたら、更新が拒否されても一覧を消さず、取り直さない", async () => {
+    const mount = deferred<StockItem[]>();
+    const realtime = deferred<StockItem[]>();
+    const refresh = deferred<{ kind: "denied" }>();
+    vi.mocked(fetchStockItems)
+      .mockReturnValueOnce(mount.promise)
+      .mockReturnValueOnce(realtime.promise);
+    vi.mocked(refreshAccessToken).mockReturnValue(refresh.promise);
+    const onChange = captureRealtimeCallback();
+    const { result, onAccessDenied } = renderStale();
+    await waitFor(() => expect(fetchStockItems).toHaveBeenCalledTimes(1));
+
+    await act(async () => mount.reject(new HttpError(401)));
+    expect(refreshAccessToken).toHaveBeenCalledTimes(1);
+    act(() => onChange()?.());
+    await act(async () => realtime.resolve(latestItems));
+    await act(async () => refresh.resolve({ kind: "denied" }));
+
+    expectKept(result, onAccessDenied);
+    expect(fetchStockItems).toHaveBeenCalledTimes(2);
+  });
+
+  // S-6
+  it("更新後の取り直しの間に Realtime の再取得が反映されたら、取り直しが 401 でも一覧を消さない", async () => {
+    const mount = deferred<StockItem[]>();
+    const retry = deferred<StockItem[]>();
+    const realtime = deferred<StockItem[]>();
+    vi.mocked(fetchStockItems)
+      .mockReturnValueOnce(mount.promise)
+      .mockReturnValueOnce(retry.promise)
+      .mockReturnValueOnce(realtime.promise);
+    vi.mocked(refreshAccessToken).mockResolvedValue({
+      kind: "refreshed",
+      token: "token-2",
+    });
+    const onChange = captureRealtimeCallback();
+    const { result, onAccessDenied } = renderStale();
+    await waitFor(() => expect(fetchStockItems).toHaveBeenCalledTimes(1));
+
+    await act(async () => mount.reject(new HttpError(401)));
+    expect(fetchStockItems).toHaveBeenCalledTimes(2);
+    act(() => onChange()?.());
+    expect(fetchStockItems).toHaveBeenCalledTimes(3);
+    await act(async () => realtime.resolve(latestItems));
+    await act(async () => retry.reject(new HttpError(401)));
+
+    expectKept(result, onAccessDenied);
+  });
+
+  // S-11
+  it("更新を待つ間に始めた Realtime の再取得が、更新後の取り直しより先に反映されたら、取り直しが 401 でも一覧を消さない", async () => {
+    const mount = deferred<StockItem[]>();
+    const realtime = deferred<StockItem[]>();
+    const retry = deferred<StockItem[]>();
+    const refresh = deferred<{ kind: "refreshed"; token: string }>();
+    vi.mocked(fetchStockItems)
+      .mockReturnValueOnce(mount.promise)
+      .mockReturnValueOnce(realtime.promise)
+      .mockReturnValueOnce(retry.promise);
+    vi.mocked(refreshAccessToken).mockReturnValue(refresh.promise);
+    const onChange = captureRealtimeCallback();
+    const { result, onAccessDenied } = renderStale();
+    await waitFor(() => expect(fetchStockItems).toHaveBeenCalledTimes(1));
+
+    await act(async () => mount.reject(new HttpError(401)));
+    act(() => onChange()?.());
+    expect(fetchStockItems).toHaveBeenCalledTimes(2);
+    await act(async () =>
+      refresh.resolve({ kind: "refreshed", token: "token-2" }),
+    );
+    expect(fetchStockItems).toHaveBeenCalledTimes(3);
+    await act(async () => realtime.resolve(latestItems));
+    await act(async () => retry.reject(new HttpError(401)));
+
+    expectKept(result, onAccessDenied);
+  });
+
+  // S-7
+  it("online の取り直しが 401 で更新を待つ間に Realtime の再取得が反映されたら、更新が拒否されても一覧を消さない", async () => {
+    const retry = deferred<StockItem[]>();
+    const realtime = deferred<StockItem[]>();
+    const refresh = deferred<{ kind: "denied" }>();
+    vi.mocked(fetchStockItems)
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockReturnValueOnce(retry.promise)
+      .mockReturnValueOnce(realtime.promise);
+    vi.mocked(refreshAccessToken).mockReturnValue(refresh.promise);
+    const onChange = captureRealtimeCallback();
+    const { result, onAccessDenied } = renderStale();
+    await waitFor(() => expect(fetchStockItems).toHaveBeenCalledTimes(1));
+    await act(async () => {});
+
+    await act(async () => {
+      window.dispatchEvent(new Event("online"));
+    });
+    expect(fetchStockItems).toHaveBeenCalledTimes(2);
+    await act(async () => retry.reject(new HttpError(401)));
+    expect(refreshAccessToken).toHaveBeenCalledTimes(1);
+    act(() => onChange()?.());
+    await act(async () => realtime.resolve(latestItems));
+    await act(async () => refresh.resolve({ kind: "denied" }));
+
+    expectKept(result, onAccessDenied);
+  });
+
+  // S-8
+  it("online の取り直しの保留中に Realtime の再取得が反映され、その後に取り直しが 403 で届いても、一覧を消さない", async () => {
+    const retry = deferred<StockItem[]>();
+    const realtime = deferred<StockItem[]>();
+    vi.mocked(fetchStockItems)
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockReturnValueOnce(retry.promise)
+      .mockReturnValueOnce(realtime.promise);
+    const onChange = captureRealtimeCallback();
+    const { result, onAccessDenied } = renderStale();
+    await waitFor(() => expect(fetchStockItems).toHaveBeenCalledTimes(1));
+    await act(async () => {});
+
+    await act(async () => {
+      window.dispatchEvent(new Event("online"));
+    });
+    expect(fetchStockItems).toHaveBeenCalledTimes(2);
+    act(() => onChange()?.());
+    await act(async () => realtime.resolve(latestItems));
+    await act(async () => retry.reject(new HttpError(403)));
+
+    expectKept(result, onAccessDenied);
+  });
+
+  // S-9
+  it("後から始めた Realtime の再取得が届かないうちにマウント時の取得が 403 で届いたら、一覧を消す", async () => {
+    const mount = deferred<StockItem[]>();
+    vi.mocked(fetchStockItems)
+      .mockReturnValueOnce(mount.promise)
+      .mockReturnValueOnce(new Promise(() => {}));
+    const onChange = captureRealtimeCallback();
+    const { result, onAccessDenied } = renderStale();
+    await waitFor(() => expect(fetchStockItems).toHaveBeenCalledTimes(1));
+
+    act(() => onChange()?.());
+    expect(fetchStockItems).toHaveBeenCalledTimes(2);
+    await act(async () => mount.reject(new HttpError(403)));
+
+    expectCleared(result, onAccessDenied);
+  });
+
+  // S-10
+  it("後から始めた Realtime の再取得が圏外で失敗した後にマウント時の取得が 403 で届いたら、一覧を消す", async () => {
+    const mount = deferred<StockItem[]>();
+    const realtime = deferred<StockItem[]>();
+    vi.mocked(fetchStockItems)
+      .mockReturnValueOnce(mount.promise)
+      .mockReturnValueOnce(realtime.promise);
+    const onChange = captureRealtimeCallback();
+    const { result, onAccessDenied } = renderStale();
+    await waitFor(() => expect(fetchStockItems).toHaveBeenCalledTimes(1));
+
+    act(() => onChange()?.());
+    await act(async () => realtime.reject(new TypeError("Failed to fetch")));
+    await act(async () => mount.reject(new HttpError(403)));
+
+    expectCleared(result, onAccessDenied);
+  });
+});
