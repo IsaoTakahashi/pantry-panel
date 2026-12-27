@@ -2,7 +2,9 @@
 
 ## Purpose
 TBD - created by archiving change phase3-5-supabase-realtime. Update Purpose after archive.
+
 ## Requirements
+
 ### Requirement: Frontend は Supabase Realtime で stock_items の変更を購読する
 Frontend は `@supabase/supabase-js` の `postgres_changes` 機能で `public.stock_items` テーブルの INSERT / UPDATE / DELETE イベントを購読する MUST。購読は商品一覧ページ表示中のみアクティブで、ページ離脱時には MUST 解除される。
 
@@ -66,26 +68,6 @@ Supabase Postgres において、`stock_items` テーブルは `supabase_realtim
 - **WHEN** Supabase Dashboard の Database → Replication 画面、または `pg_publication_tables` を確認する
 - **THEN** `supabase_realtime` publication の対象テーブルに `public.stock_items` が含まれている
 
-### Requirement: stock_items は RLS が有効で anon は SELECT のみ許可される
-`stock_items` テーブルは Row-Level Security が有効化される MUST。`anon` ロールには SELECT のみ許可するポリシーが MUST 設定される。`anon` ロールの INSERT / UPDATE / DELETE は MUST 拒否される。`service_role` および `postgres` ロール（Lambda 接続）は RLS を素通りする SHALL。
-
-#### Scenario: anon は SELECT できる
-- **WHEN** anon key を持つクライアントが Supabase JS で `stock_items` を SELECT する
-- **THEN** 全行が返る
-
-#### Scenario: anon は INSERT を拒否される
-- **WHEN** anon key を持つクライアントが Supabase JS で `stock_items` に INSERT を試みる
-- **THEN** PostgreSQL が `permission denied` または RLS 違反でエラーを返す
-
-#### Scenario: anon は UPDATE / DELETE を拒否される
-- **WHEN** anon key を持つクライアントが `stock_items` に UPDATE / DELETE を試みる
-- **THEN** PostgreSQL が `permission denied` または RLS 違反でエラーを返す
-
-#### Scenario: Lambda 経由の書込みは引き続き成功する
-- **WHEN** Lambda が `DATABASE_URL`（postgres ロール）経由で `stock_items` に INSERT / UPDATE / DELETE する
-- **THEN** RLS を素通りして正常に書込まれる
-- **AND** Realtime に変更がブロードキャストされる
-
 ### Requirement: 複数端末で Realtime 同期が動作することを E2E で検証する
 Playwright E2E テストで、2 つの BrowserContext を起動して片方の変更がもう片方に伝播することを MUST 検証する。env 未設定時は test.skip で許容される MAY。
 
@@ -106,3 +88,18 @@ Playwright E2E テストで、2 つの BrowserContext を起動して片方の�
 - **WHEN** E2E 実行時に `PLAYWRIGHT_SUPABASE_URL` / `PLAYWRIGHT_SUPABASE_ANON_KEY` が未設定
 - **THEN** `realtime-sync.spec.ts` の全ケースが `test.skip` でスキップされる
 - **AND** 既存の他の E2E テストには影響しない
+
+### Requirement: stock_items はログインユーザーが自分のグループの行だけ SELECT できる
+`stock_items` テーブルは Row-Level Security が有効である MUST。`authenticated` ロールは、`group_members` で自分（`auth.uid()`）が所属するグループの行だけ SELECT できる SHALL。`anon` ロールは行を読めない SHALL。書き込みの禁止は `database-api-access` に従う。バックエンドの接続ロールは RLS を通らない SHALL。
+
+#### Scenario: 所属するグループの行だけ届く
+- **WHEN** ログインユーザーが Realtime で `stock_items` を購読し、所属するグループと所属しないグループの行が変わる
+- **THEN** 所属するグループの行の変更だけが届く
+
+#### Scenario: anon は行を読めない
+- **WHEN** `anon` ロールで `stock_items` を SELECT する
+- **THEN** 0 行が返る
+
+#### Scenario: バックエンドの書き込みは Realtime に届く
+- **WHEN** バックエンドが接続ロールで `stock_items` に INSERT・UPDATE・DELETE する
+- **THEN** RLS を通らずに書き込まれ、所属するユーザーに Realtime で届く
