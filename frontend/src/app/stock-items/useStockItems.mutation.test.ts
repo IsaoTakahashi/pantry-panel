@@ -639,7 +639,8 @@ describe("古い一覧を表示中の変更は、全件を取り直して反映�
     expect(fetchStockItems).toHaveBeenCalledTimes(2);
   });
 
-  it("handleCreate（画像あり）: 取り直しが失敗しても、画像の更新は実行される", async () => {
+  // S-7（#397）
+  it("handleCreate（画像あり）: 画像の更新と取り直しが失敗しても、作成した商品（画像なし）は加わり、投げずに mutationError に出す", async () => {
     vi.mocked(fetchStockItems).mockReturnValueOnce(new Promise(() => {}));
     const renderedAt = Date.now() - FIVE_MINUTES;
     const { result } = renderHook(() =>
@@ -651,11 +652,8 @@ describe("古い一覧を表示中の変更は、全件を取り直して反映�
 
     const created = item("new", "みりん", "2026-12-20T04:00:00Z");
     vi.mocked(createStockItem).mockResolvedValue(created);
-    vi.mocked(updateStockItem).mockResolvedValue({
-      ...created,
-      imageUrl: "https://example.com/m.jpg",
-    });
-    vi.mocked(fetchStockItems).mockRejectedValue(new Error("取得に失敗"));
+    vi.mocked(updateStockItem).mockRejectedValue(new Error("HTTP 500"));
+    vi.mocked(fetchStockItems).mockRejectedValue(new Error("圏外"));
 
     await act(async () => {
       await expect(
@@ -666,7 +664,7 @@ describe("古い一覧を表示中の変更は、全件を取り直して反映�
           "https://example.com/m.jpg",
           null,
         ),
-      ).rejects.toThrow("取得に失敗");
+      ).resolves.toBeUndefined();
     });
 
     expect(updateStockItem).toHaveBeenCalledWith(
@@ -675,35 +673,40 @@ describe("古い一覧を表示中の変更は、全件を取り直して反映�
       "test-token",
       "group-1",
     );
+    expect(result.current.items).toEqual([created, shoyu, miso, sato]);
+    expect(result.current.staleAgeMs).not.toBeNull();
+    expect(result.current.mutationError).toBe(
+      "商品は追加しましたが、画像を設定できませんでした",
+    );
   });
 });
+
+// initialItems は effect の依存なので、描画ごとに作り直さない
+const staleInitial = [shoyu, sato];
+
+// vi.mock("@/lib/api") は HttpError の constructor も空にするので status を足す
+function forbidden() {
+  return Object.assign(new HttpError(403), { status: 403 });
+}
+
+// 古い一覧と印を出し、マウント時の取得 A を保留にしたまま描画する。
+function renderStaleWithMountPending() {
+  const mount = deferred<StockItem[]>();
+  vi.mocked(fetchStockItems).mockReturnValueOnce(mount.promise);
+  const onAccessDenied = vi.fn();
+  const renderedAt = Date.now() - 5 * 60_000;
+  const rendered = renderHook(() =>
+    useStockItems("test-token", "group-1", vi.fn(), true, staleInitial, {
+      renderedAt,
+      onAccessDenied,
+    }),
+  );
+  return { ...rendered, mount, onAccessDenied };
+}
 
 // Issue #396: 古い表示のマウント時の取得 A の保留中に、変更の後の全件取得や
 // 切り替え失敗後の取り直し B が反映されたら、後から届く A の 403 で一覧を消さない。
 describe("古い一覧を表示中の変更の後に反映した一覧は、マウント時の取得の拒否で消えない", () => {
-  const FIVE_MINUTES = 5 * 60_000;
-  // initialItems は effect の依存なので、描画ごとに作り直さない
-  const staleInitial = [shoyu, sato];
-
-  // vi.mock("@/lib/api") は HttpError の constructor も空にするので status を足す
-  function forbidden() {
-    return Object.assign(new HttpError(403), { status: 403 });
-  }
-
-  function renderStaleWithMountPending() {
-    const mount = deferred<StockItem[]>();
-    vi.mocked(fetchStockItems).mockReturnValueOnce(mount.promise);
-    const onAccessDenied = vi.fn();
-    const renderedAt = Date.now() - FIVE_MINUTES;
-    const rendered = renderHook(() =>
-      useStockItems("test-token", "group-1", vi.fn(), true, staleInitial, {
-        renderedAt,
-        onAccessDenied,
-      }),
-    );
-    return { ...rendered, mount, onAccessDenied };
-  }
-
   // S-3 (a)
   it("削除を確定した後の全件取得が反映された後にマウント時の取得が 403 で届いても、一覧を消さない", async () => {
     const { result, mount, onAccessDenied } = renderStaleWithMountPending();
@@ -748,6 +751,253 @@ describe("古い一覧を表示中の変更の後に反映した一覧は、マ�
     expect(clearStockItemsPageCache).not.toHaveBeenCalled();
     expect(onAccessDenied).not.toHaveBeenCalled();
   });
+});
+
+// Issue #397: 古い一覧の表示中に変更 API が成功したら、応答をすぐ一覧に反映し
+// （印は残す）、続く全件の取り直し R の失敗は変更の失敗にしない（design D1・D2）。
+type StaleResult = ReturnType<typeof renderStaleWithMountPending>["result"];
+
+type StaleMutationCase = {
+  name: string;
+  // 編集・画像の変更・削除の確認を開く。ハンドラとは別の act で済ませる。
+  open?: (result: StaleResult) => void;
+  succeed: () => void;
+  fail: () => void;
+  run: (result: StaleResult) => Promise<void>;
+  // 変更 API の応答が items に反映されていること。
+  expectReflected: (items: StockItem[]) => void;
+  // 変更 API が失敗したときの mutationError。編集・作成はモーダルに投げる。
+  failureMessage: string | null;
+};
+
+const satoWanted = {
+  ...sato,
+  wantToBuy: true,
+  sortedAt: "2026-12-20T04:00:00Z",
+};
+const satoWithImage = { ...sato, imageUrl: "https://x/a.jpg" };
+const satoRenamed = { ...sato, name: "上白糖" };
+const mirin = item("new", "みりん", "2026-12-20T04:00:00Z");
+
+function byId(items: StockItem[], id: string) {
+  return items.find((i) => i.id === id);
+}
+
+const staleMutationCases: StaleMutationCase[] = [
+  {
+    name: "handleToggleWantToBuy",
+    succeed: () => vi.mocked(updateStockItem).mockResolvedValueOnce(satoWanted),
+    fail: () =>
+      vi.mocked(updateStockItem).mockRejectedValueOnce(new Error("HTTP 500")),
+    run: (result) => result.current.handleToggleWantToBuy(sato),
+    expectReflected: (items) => expect(byId(items, "3")).toEqual(satoWanted),
+    failureMessage: "買いたいの切り替えに失敗しました",
+  },
+  {
+    name: "handleConfirmDelete",
+    open: (result) => result.current.handleDelete(shoyu),
+    succeed: () => vi.mocked(deleteStockItem).mockResolvedValueOnce(undefined),
+    fail: () =>
+      vi.mocked(deleteStockItem).mockRejectedValueOnce(new Error("HTTP 500")),
+    run: (result) => result.current.handleConfirmDelete(),
+    expectReflected: (items) => expect(byId(items, "1")).toBeUndefined(),
+    failureMessage: "削除できませんでした",
+  },
+  {
+    name: "handleImageSelect",
+    open: (result) => result.current.handleOpenImageEdit(sato),
+    succeed: () =>
+      vi.mocked(updateStockItem).mockResolvedValueOnce(satoWithImage),
+    fail: () =>
+      vi.mocked(updateStockItem).mockRejectedValueOnce(new Error("HTTP 500")),
+    run: (result) => result.current.handleImageSelect("https://x/a.jpg"),
+    expectReflected: (items) => expect(byId(items, "3")).toEqual(satoWithImage),
+    failureMessage: "画像を変更できませんでした",
+  },
+  {
+    name: "handleSave",
+    open: (result) => result.current.handleOpenEdit(sato),
+    succeed: () =>
+      vi.mocked(updateStockItem).mockResolvedValueOnce(satoRenamed),
+    fail: () =>
+      vi.mocked(updateStockItem).mockRejectedValueOnce(new Error("HTTP 500")),
+    run: (result) => result.current.handleSave("上白糖", "調味料"),
+    expectReflected: (items) => expect(byId(items, "3")).toEqual(satoRenamed),
+    failureMessage: null,
+  },
+  {
+    name: "handleCreate",
+    succeed: () => vi.mocked(createStockItem).mockResolvedValueOnce(mirin),
+    fail: () =>
+      vi.mocked(createStockItem).mockRejectedValueOnce(new Error("HTTP 500")),
+    run: (result) =>
+      result.current.handleCreate("みりん", "調味料", false, null, null),
+    expectReflected: (items) => expect(byId(items, "new")).toEqual(mirin),
+    failureMessage: null,
+  },
+];
+
+describe("古い一覧を表示中の変更 API の成功は、全件の取り直しが失敗しても成功として扱う", () => {
+  async function renderStaleAndOpen(c: StaleMutationCase) {
+    const rendered = renderStaleWithMountPending();
+    const { result } = rendered;
+    await waitFor(() => expect(result.current.staleAgeMs).not.toBeNull());
+    if (c.open) {
+      act(() => {
+        c.open?.(result);
+      });
+    }
+    return rendered;
+  }
+
+  // S-1
+  it.each(staleMutationCases)(
+    "S-1 $name: 取り直しが圏外で失敗しても、応答が一覧に残り、印も残り、失敗にしない",
+    async (c) => {
+      const { result } = await renderStaleAndOpen(c);
+      c.succeed();
+      vi.mocked(fetchStockItems).mockRejectedValueOnce(new Error("圏外"));
+
+      await act(async () => {
+        await expect(c.run(result)).resolves.toBeUndefined();
+      });
+
+      expect(fetchStockItems).toHaveBeenCalledTimes(2);
+      c.expectReflected(result.current.items);
+      expect(result.current.staleAgeMs).not.toBeNull();
+      expect(result.current.mutationError).toBeNull();
+    },
+  );
+
+  // S-2
+  it.each(staleMutationCases)(
+    "S-2 $name: 取り直しが届く前に、応答が一覧に反映され、印は残る",
+    async (c) => {
+      const { result } = await renderStaleAndOpen(c);
+      c.succeed();
+      const refetch = deferred<StockItem[]>();
+      vi.mocked(fetchStockItems).mockReturnValueOnce(refetch.promise);
+
+      let running: Promise<void> | undefined;
+      act(() => {
+        running = c.run(result);
+      });
+      await waitFor(() => expect(fetchStockItems).toHaveBeenCalledTimes(2));
+
+      c.expectReflected(result.current.items);
+      expect(result.current.staleAgeMs).not.toBeNull();
+
+      // 切り替えの保留中に反映される一覧は押した後の値で上書きされる（#413）ので、
+      // 切り替えた商品を含めない一覧で置き換わりを確かめる。
+      const latest = [miso];
+      await act(async () => {
+        refetch.resolve(latest);
+        await running;
+      });
+      expect(result.current.items).toEqual(latest);
+      expect(result.current.staleAgeMs).toBeNull();
+    },
+  );
+
+  // S-4
+  it.each(staleMutationCases)(
+    "S-4 $name: 取り直しが 403 なら、変更の失敗にせず、保存済みの一覧を消して onAccessDenied(403) を呼ぶ",
+    async (c) => {
+      const { result, onAccessDenied } = await renderStaleAndOpen(c);
+      c.succeed();
+      vi.mocked(fetchStockItems).mockRejectedValueOnce(forbidden());
+
+      await act(async () => {
+        await expect(c.run(result)).resolves.toBeUndefined();
+      });
+
+      expect(result.current.items).toEqual([]);
+      expect(result.current.staleAgeMs).toBeNull();
+      expect(clearStockItemsPageCache).toHaveBeenCalledTimes(1);
+      expect(onAccessDenied).toHaveBeenCalledTimes(1);
+      expect(onAccessDenied).toHaveBeenCalledWith(403);
+      expect(result.current.mutationError).toBeNull();
+    },
+  );
+
+  // S-5
+  it("S-5 削除の後の取り直しの保留中にマウント時の取得が届いたら反映して印を消し、その後の取り直しで置き換わる", async () => {
+    const { result, mount } = renderStaleWithMountPending();
+    await waitFor(() => expect(result.current.staleAgeMs).not.toBeNull());
+    vi.mocked(deleteStockItem).mockResolvedValueOnce(undefined);
+    const refetch = deferred<StockItem[]>();
+    vi.mocked(fetchStockItems).mockReturnValueOnce(refetch.promise);
+
+    act(() => {
+      result.current.handleDelete(shoyu);
+    });
+    let running: Promise<void> | undefined;
+    act(() => {
+      running = result.current.handleConfirmDelete();
+    });
+    await waitFor(() => expect(fetchStockItems).toHaveBeenCalledTimes(2));
+
+    const mountList = [shoyu, miso, sato];
+    await act(async () => {
+      mount.resolve(mountList);
+    });
+    expect(result.current.items).toEqual(mountList);
+    expect(result.current.staleAgeMs).toBeNull();
+
+    const latest = [miso, sato];
+    await act(async () => {
+      refetch.resolve(latest);
+      await running;
+    });
+    expect(result.current.items).toEqual(latest);
+  });
+
+  // S-6
+  it("S-6 削除の後の取り直しが反映された後にマウント時の取得が届いても、取り直しの一覧のまま", async () => {
+    const { result, mount } = renderStaleWithMountPending();
+    await waitFor(() => expect(result.current.staleAgeMs).not.toBeNull());
+    vi.mocked(deleteStockItem).mockResolvedValueOnce(undefined);
+    const latest = [miso, sato];
+    vi.mocked(fetchStockItems).mockResolvedValueOnce(latest);
+
+    act(() => {
+      result.current.handleDelete(shoyu);
+    });
+    await act(async () => {
+      await result.current.handleConfirmDelete();
+    });
+    expect(result.current.items).toEqual(latest);
+
+    await act(async () => {
+      mount.resolve([shoyu, miso, sato]);
+    });
+    expect(result.current.items).toEqual(latest);
+    expect(result.current.staleAgeMs).toBeNull();
+  });
+
+  // S-8
+  it.each(staleMutationCases)(
+    "S-8 $name: 変更 API そのものの失敗は、これまでどおり操作の失敗として扱う",
+    async (c) => {
+      const { result } = await renderStaleAndOpen(c);
+      c.fail();
+      // 切り替えの失敗の後の取り直しは届かないまま
+      vi.mocked(fetchStockItems).mockReturnValue(new Promise(() => {}));
+
+      await act(async () => {
+        const running = c.run(result);
+        if (c.failureMessage === null) {
+          await expect(running).rejects.toThrow("HTTP 500");
+        } else {
+          await expect(running).resolves.toBeUndefined();
+        }
+      });
+
+      expect(result.current.items).toEqual(staleInitial);
+      expect(result.current.staleAgeMs).not.toBeNull();
+      expect(result.current.mutationError).toBe(c.failureMessage);
+    },
+  );
 });
 
 // Issue #379: 変更の失敗は一覧の取得の失敗（error）と分け、mutationError に

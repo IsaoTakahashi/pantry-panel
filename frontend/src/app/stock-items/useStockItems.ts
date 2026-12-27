@@ -486,18 +486,28 @@ export function useStockItems(
 
   useStockItemsRealtime(handleRealtimeChange);
 
-  // 古い一覧の表示中は、手元の書き換えで通し番号を進めると裏の取り直しが捨てられ
-  // 印が消えなくなる。全件を取り直して反映する（D3）。
+  // 古い一覧の表示中は、手元の書き換えで通し番号を進めると保留中の古い表示用の
+  // 取得が捨てられ印が消えなくなる（#367 D3）。番号を進めずに応答をすぐ反映し
+  // （印は残す）、全件を取り直して待つ。変更 API は成功しているので、取り直しの
+  // 失敗は投げずに古い表示中の取得の失敗として扱う（#397 D1・D2）。
   const applyMutation = async (
     update: (prev: StockItem[]) => StockItem[],
   ): Promise<void> => {
     if (staleActiveRef.current) {
+      const groupId = effectiveGroupId;
+      // 変更の途中でグループが切り替わったら書き換えない（applyLocal と同じ）。
+      if (!groupId || groupId !== effectiveGroupIdRef.current) return;
+      setItems((prev) => withOptimisticWantToBuy(update(prev)));
       const fetchId = ++latestFetchRef.current;
-      applyFetched(
-        fetchId,
-        effectiveGroupId,
-        await fetchStockItems(accessToken, effectiveGroupId),
-      );
+      try {
+        applyFetched(
+          fetchId,
+          groupId,
+          await fetchStockItems(accessToken, groupId),
+        );
+      } catch (err) {
+        await handleStaleRejection(err, groupId, fetchId);
+      }
       return;
     }
     applyLocal(effectiveGroupId, update);
