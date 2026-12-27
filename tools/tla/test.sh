@@ -190,24 +190,8 @@ run_case "model dir without expect.tsv (exit 3)" 3 \
 
 # --- formal.yml ---------------------------------------------------------------
 
-# glob_regex PATTERN: GitHub's filter glob as an extended regex. ** matches
-# any characters, * and ? stop at /.
-glob_regex() {
-  local glob=$1 out="" c
-  while [ -n "$glob" ]; do
-    case "$glob" in
-      '**'*) out+='.*'; glob=${glob:2} ;;
-      '*'*) out+='[^/]*'; glob=${glob:1} ;;
-      '?'*) out+='[^/]'; glob=${glob:1} ;;
-      *)
-        c=${glob:0:1}
-        case "$c" in [.+\(\)\[\]\{\}\|^\$\\]) out+="\\$c" ;; *) out+=$c ;; esac
-        glob=${glob:1}
-        ;;
-    esac
-  done
-  echo "^$out\$"
-}
+# shellcheck source=../formal/workflow.sh
+. "$REPO/tools/formal/workflow.sh"
 
 # uncovered YML DIR...: prints each path the workflow's paths filter misses
 # (the model dir's expect.tsv and every file in its covered.tsv), and each
@@ -215,34 +199,15 @@ glob_regex() {
 uncovered() {
   local yml=$1
   shift
-  local regexes=()
-  if [ -f "$yml" ]; then
-    while IFS= read -r p; do regexes+=("$(glob_regex "$p")"); done < <(awk '
-      /^[[:space:]]*paths:/ { inside = 1; next }
-      inside && /^[[:space:]]*-[[:space:]]/ {
-        sub(/^[[:space:]]*-[[:space:]]*/, ""); gsub(/["\047]/, ""); print; next
-      }
-      inside && !/^[[:space:]]*(#|$)/ { inside = 0 }
-    ' "$yml")
-  fi
-  local dir rel path re hit
+  local dir rel path wanted
   for dir in "$@"; do
     rel=${dir#"$REPO"/}
     if ! [ -f "$yml" ] || ! grep -qE "tools/tla/check\.sh +$rel( |$)" "$yml"; then
       echo "no check.sh step: $rel"
     fi
-    local wanted=("$rel/expect.tsv")
-    while IFS=$'\t' read -r path _; do
-      case "$path" in '' | \#*) continue ;; esac
-      wanted+=("$path")
-    done <"$dir/covered.tsv"
-    for path in "${wanted[@]}"; do
-      hit=0
-      for re in "${regexes[@]+"${regexes[@]}"}"; do
-        if [[ "$path" =~ $re ]]; then hit=1; break; fi
-      done
-      [ "$hit" = 1 ] || echo "$path"
-    done
+    wanted=("$rel/expect.tsv")
+    while IFS= read -r path; do wanted+=("$path"); done < <(covered_paths "$dir/covered.tsv")
+    workflow_unfiltered "$yml" "${wanted[@]}"
   done
 }
 

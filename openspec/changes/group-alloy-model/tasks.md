@@ -1,8 +1,8 @@
 ## 1. 検査の基盤
 
 - [x] 1.1 `tools/tla/check.sh` の `covered.tsv` のずれの検出を共通のスクリプトに切り出し、`tools/tla/test.sh` が通ることを確かめる
-- [ ] 1.2 `tools/alloy/check.sh`（jar の取得とハッシュ、`exec` の出力の読み取り、期待との比較、終了コード 0〜3）を書く
-- [ ] 1.3 `tools/alloy/test.sh` と testdata（期待どおり、食い違い、ずれ、壊れたモデル、ハッシュの不一致）を書く
+- [x] 1.2 `tools/alloy/check.sh`（jar の取得とハッシュ、`exec` の出力の読み取り、期待との比較、終了コード 0〜3）を書く
+- [x] 1.3 `tools/alloy/test.sh` と testdata（期待どおり、食い違い、ずれ、壊れたモデル、ハッシュの不一致）を書く
 
 ## 2. モデル
 

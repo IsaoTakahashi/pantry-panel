@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # covered.tsv drift detection shared by tools/tla/check.sh and tools/alloy/check.sh.
 # Source this file; it defines functions only.
 #
