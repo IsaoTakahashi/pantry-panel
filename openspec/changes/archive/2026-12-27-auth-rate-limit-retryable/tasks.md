@@ -21,7 +21,7 @@
 ## 4. 検証
 
 - [x] 4.1 ラッパーを外す・読み替えを 429 以外の状態にするなど、実装を一時的に壊してテストが落ちることを確かめる（戻す）。結果をこのファイルに表で残す
-- [ ] 4.2 `npx biome check`・`npx tsc --noEmit`・`npm test` がローカルで通り、push 後に `gh pr checks --watch` で CI（frontend・backend・e2e・Formal）が通ることを確認する
+- [x] 4.2 `npx biome check`・`npx tsc --noEmit`・`npm test` がローカルで通り、push 後に `gh pr checks --watch` で CI（frontend・backend・e2e・Formal）が通ることを確認する
 
 ## 4.1 の結果（実装を一時的に壊して `npm test` を走らせた。すべて戻した。全 921 件）
 
