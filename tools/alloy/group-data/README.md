@@ -9,7 +9,7 @@ tools/alloy/check.sh tools/alloy/group-data            # 全コマンドを実�
 tools/alloy/check.sh --rehash tools/alloy/group-data   # 実装と照合し直したあと、covered.tsv のハッシュを更新する
 ```
 
-終了コードは 0（期待どおり）、1（判定が期待と違う。モデルがコンパイルできない場合も含む）、2（判定は期待どおりだが、covered.tsv の実装ファイルが変わった）、3（検査を実行できない。`expect` の無いコマンドも含む）。2 が出たら、変わったファイルを下の対応表と見比べ、モデルを直すか、直す必要がないと確かめてから `--rehash` する。`backend/handler/stock_item.go` や `backend/main.go` には関係のない処理もあるので、それらの変更でも 2 になる。
+終了コードは 0（期待どおり）、1（判定が期待と違う。モデルがコンパイルできない場合も含む）、2（判定は期待どおりだが、covered.tsv の実装ファイルが変わったか、`backend/db/migrations` にマイグレーションが増えた・減った）、3（検査を実行できない。`expect` の無いコマンドも含む）。2 が出たら、変わったファイルや増えたマイグレーションを下の対応表と見比べ、モデルを直すか、直す必要がないと確かめてから `--rehash` する（`covered.tsv` のハッシュと `migrations.txt` の一覧を記録し直す）。増えたマイグレーションがモデルに関わるなら、`covered.tsv` にも足す。`backend/handler/stock_item.go` や `backend/main.go` には関係のない処理もあるので、それらの変更でも 2 になる。
 
 反例を見るには、`check.sh` が最後に出す一時ディレクトリの `receipt.json` を読むか、次のようにテキストで出す（java は `.mise.toml` のもの）。
 
@@ -25,6 +25,7 @@ mise exec java -- java -jar ~/.cache/pantry-panel-alloy/alloy-6.2.0.jar exec -f 
 | `model/Current.als` | 今のコードの操作（招待の受け入れ、グループの削除の前半、ロック待ちとデッドロック）、トレース、コマンド |
 | `model/Target.als` | #431 で実装する形の操作（同上と招待の取り消し）、トレース、コマンド |
 | `covered.tsv` | モデルが対応する実装ファイルとそのハッシュ |
+| `migrations.txt` | モデルを最後に実装と照合したときの `backend/db/migrations` のファイル名の一覧。新しいマイグレーションは `covered.tsv` に載っていなくても、`check.sh` がずれとして出す |
 
 ## 決めた仕様（#320、#431 で実装）
 

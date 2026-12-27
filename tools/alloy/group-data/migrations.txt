@@ -1,0 +1,14 @@
+001_create_stock_items.sql
+002_enable_realtime_stock_items.sql
+003_stock_items_rls.sql
+004_add_sorted_at_to_stock_items.sql
+005_add_groups.sql
+006_add_group_id_to_stock_items.sql
+007_update_rls_policies.sql
+008_stock_items_group_id_not_null.sql
+009_add_source_url_to_stock_items.sql
+010_fix_group_members_rls_recursion.sql
+011_fix_stock_items_name_unique_scope.sql
+012_create_render_timings.sql
+013_restrict_api_role_table_access.sql
+learning_001_stock_items_notify.sql

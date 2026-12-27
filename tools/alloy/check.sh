@@ -12,6 +12,10 @@
 #                         run   ... expect 1: an instance exists (reachability)
 #   model/lib/*.als       modules the models open (not run on their own)
 #   covered.tsv           <repo-relative path><TAB><git hash-object of the file>
+#   migrations.txt        optional: the file names in backend/db/migrations when
+#                         the model was last compared with them, one per line. A
+#                         migration added or removed since then is drift, like a
+#                         changed covered file; --rehash records the current names
 #
 # Alloy's `exec` exits 1 when some verdict differs from its `expect` (0 when all
 # match), but the exit code does not name the command, and it does not tell a
@@ -24,7 +28,8 @@
 #   0  every verdict matches its expectation, no drift
 #   1  some verdict differs from its expectation (a model that does not compile
 #      counts as a verdict)
-#   2  every verdict matches, but a covered file changed or is missing
+#   2  every verdict matches, but a covered file changed or is missing, or a
+#      migration was added or removed (migrations.txt)
 #   3  the check itself could not run (bad arguments, files, jar hash, a command
 #      without expect, two commands with one name)
 #
@@ -62,13 +67,39 @@ NAME=$(basename "$DIR")
 # shellcheck source=../formal/covered.sh
 . "$REPO/tools/formal/covered.sh"
 
+MIGRATIONS=backend/db/migrations
+
+# migration_names: the file names in $ROOT/$MIGRATIONS, sorted bytewise so the
+# listing does not depend on the locale.
+migration_names() {
+  [ -d "$ROOT/$MIGRATIONS" ] || die "no directory $ROOT/$MIGRATIONS for $DIR/migrations.txt"
+  find "$ROOT/$MIGRATIONS" -mindepth 1 -maxdepth 1 -type f -exec basename {} \; | LC_ALL=C sort
+}
+
 if [ "$rehash" = 1 ]; then
   covered_rehash "$ROOT" "$DIR/covered.tsv"
   echo "check: recorded current hashes in $DIR/covered.tsv"
+  if [ -f "$DIR/migrations.txt" ]; then
+    names=$(migration_names)
+    printf '%s\n' "$names" >"$DIR/migrations.txt"
+    echo "check: recorded the current migrations in $DIR/migrations.txt"
+  fi
   exit 0
 fi
 
 covered_drift "$ROOT" "$DIR/covered.tsv"
+
+# A migration added since the model was last compared is "<path> (new)", one
+# removed is "<path> (removed)"; formal.yml reads the path before the space.
+if [ -f "$DIR/migrations.txt" ]; then
+  names=$(migration_names)
+  while IFS= read -r name; do
+    COVERED_DRIFTED+=("$MIGRATIONS/$name (new)")
+  done < <(LC_ALL=C comm -13 <(grep -v '^[[:space:]]*$' "$DIR/migrations.txt" | LC_ALL=C sort) <(printf '%s\n' "$names"))
+  while IFS= read -r name; do
+    COVERED_DRIFTED+=("$MIGRATIONS/$name (removed)")
+  done < <(LC_ALL=C comm -23 <(grep -v '^[[:space:]]*$' "$DIR/migrations.txt" | LC_ALL=C sort) <(printf '%s\n' "$names"))
+fi
 
 models=()
 for file in "$DIR"/model/*.als; do

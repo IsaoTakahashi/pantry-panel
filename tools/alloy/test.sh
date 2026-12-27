@@ -160,6 +160,36 @@ run_case "drift does not hide a verdict difference (exit 1)" 1 \
   '^DIFF +Verdicts/Bounded' 'tools/alloy/testdata/verdicts/impl.txt' \
   -- env ALLOY_ROOT="$WORK/drift-and-diff" "$CHECK" "$dir"
 
+# --- migrations.txt ---------------------------------------------------------
+
+dir=$(scratch migrations)
+mkdir -p "$WORK/migrations/backend/db/migrations"
+touch "$WORK/migrations/backend/db/migrations/001_a.sql" "$WORK/migrations/backend/db/migrations/002_b.sql"
+printf '001_a.sql\n002_b.sql\n' >"$dir/migrations.txt"
+run_case "recorded migrations unchanged (exit 0)" 0 \
+  '^OK +Verdicts/Bounded' \
+  -- env ALLOY_ROOT="$WORK/migrations" "$CHECK" "$dir"
+
+touch "$WORK/migrations/backend/db/migrations/003_c.sql"
+rm "$WORK/migrations/backend/db/migrations/001_a.sql"
+run_case "migration added or removed (exit 2)" 2 \
+  '^DRIFT' '^ {8}backend/db/migrations/003_c\.sql \(new\)$' \
+  '^ {8}backend/db/migrations/001_a\.sql \(removed\)$' \
+  -- env ALLOY_ROOT="$WORK/migrations" "$CHECK" "$dir"
+
+run_case "--rehash records the current migrations" 0 \
+  'migrations.txt' \
+  -- env ALLOY_ROOT="$WORK/migrations" "$CHECK" --rehash "$dir"
+if [ "$(cat "$dir/migrations.txt")" = $'002_b.sql\n003_c.sql' ]; then
+  pass "--rehash writes the sorted migration names"
+else
+  fail "--rehash wrote migrations.txt: $(cat "$dir/migrations.txt")"
+fi
+
+run_case "no migration drift after --rehash (exit 0)" 0 \
+  '^OK +Verdicts/Bounded' \
+  -- env ALLOY_ROOT="$WORK/migrations" "$CHECK" "$dir"
+
 # --- infrastructure -----------------------------------------------------------
 
 echo "not the Alloy jar" >"$WORK/fake.jar"

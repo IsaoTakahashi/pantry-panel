@@ -1,4 +1,5 @@
 # Implementation files tools/alloy/group-data models (README.md maps each to the model).
+backend/db/migrations/001_create_stock_items.sql	185aab89fb84f29e656bf693ea3e9bd7858b0b6f
 backend/db/migrations/002_enable_realtime_stock_items.sql	b5dd834b2289be4dd744024e0b71a8e3e3c457ee
 backend/db/migrations/003_stock_items_rls.sql	641be12a24c80884d2d79eae388efa2a884304d7
 backend/db/migrations/005_add_groups.sql	55b8e7fcf4fc8a7a3159b0fe2491927b74530557
