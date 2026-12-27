@@ -5,7 +5,7 @@
 
 ## 2. 形式手法のずれ
 
-- [ ] 2.1 `tools/tla/check.sh` を `auth-session`・`active-group`・`stock-items-sync` に流し、`useStockItems.ts` のずれ（終了コード 2）がモデルに影響しないことを確かめてから `--rehash` し、終了コード 0 にする
+- [x] 2.1 `tools/tla/check.sh` を `auth-session`・`active-group`・`stock-items-sync` に流し、`useStockItems.ts` のずれ（終了コード 2）がモデルに影響しないことを確かめてから `--rehash` し、終了コード 0 にする
 
 ## 3. 検証
 
