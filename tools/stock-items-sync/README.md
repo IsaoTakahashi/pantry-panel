@@ -33,8 +33,8 @@ tools/tla/check.sh --rehash tools/stock-items-sync   # 実装と照合し直し�
 | `Incident389` | shared | FALSE | FALSE | FALSE | FALSE | 0 / 0 / 1 | fail（`SettledShowsLatest`） |
 | `PerPathGuard` | perPath | TRUE | FALSE | FALSE | FALSE | 1 / 0 / 1 | fail（`SettledShowsLatest`、採らなかった案） |
 
-- `Current`：今のコード。#415 が直るまで fail を期待する
-- `CurrentNoOverwrite`：今のコードのうち、`applyLocal` が同じ商品のより新しい書き込みを消さないものとした設定（#415 の修正の目標）。楽観的な上書きが他の端末の新しい切り替えを隠すので fail する（#435 の発見）。直したら pass に変える
+- `Current`：今のコード。#415 と #435 の発見が直るまで fail を期待する（#415 だけを直しても `CurrentNoOverwrite` と同じ理由で破れる）
+- `CurrentNoOverwrite`：今のコードのうち、`applyLocal` が同じ商品のより新しい書き込みを消さないものとした設定（#415 の修正の目標）。楽観的な上書きが他の端末の新しい切り替えを隠すので fail する（#435 の発見）。直したら pass に変える。直し方が「隠したあとに取り直す」形なら、`MaskNewer = FALSE` ではその形を表せないので、取り直しをモデルに入れてから pass にする
 - `CurrentNoOverwriteNoMask`：`CurrentNoOverwrite` のうち、上書きが切り替えの書き込みより後の書き込みを隠さないものとした設定。#415 と #435 の修正の目標で、他の経路（連番による破棄、`applyLocal` のあとの取り直し、切り替え失敗後の取り直し）が壊れていないことを守る。集合の上では上書きがここで働く場面は無く、#435 より前の `CurrentNoOverwrite` と同じ状態空間になる（上書きが働いていることは下の「pass が自明でないこと」で示す）
 - `Incident338`：#367 より前（Issue #338 の逆順の上書き）。取得の連番が無く、応答をすべて反映する。#367 より前には `applyLocal` も無い（変更のあとは取り直していた）ので、変更と切り替えは 0 にした
 - `Incident389`：#389 より前（#378 のあと）。切り替えが失敗したとき、書き戻すだけで取り直さない
