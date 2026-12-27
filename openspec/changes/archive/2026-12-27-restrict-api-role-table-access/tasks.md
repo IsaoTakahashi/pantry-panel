@@ -8,9 +8,9 @@
 
 - [x] 2.1 コードレビューのサブエージェントで差分を見る
 - [x] 2.2 ユーザーが Supabase の SQL エディタで 013 を本番に流す
-- [ ] 2.3 本番で RLS と権限を確かめ（診断、`role_table_grants`）、Realtime が届くことを確かめる
+- [x] 2.3 本番で RLS と権限を確かめ（診断、`role_table_grants`）、Realtime が届くことを確かめる
 
 ## 3. PR
 
-- [ ] 3.1 `openspec validate` を通し、ブランチ上で archive する
-- [ ] 3.2 push して PR を作り、CI を確かめる。#429 に経緯を書く
+- [x] 3.1 `openspec validate` を通し、ブランチ上で archive する
+- [x] 3.2 push して PR を作り、CI を確かめる。#429 に経緯を書く
