@@ -73,7 +73,9 @@ export function createSupabaseFetch(
   supabaseUrl: string,
   signal?: AbortSignal,
 ): typeof fetch {
-  const authPrefix = `${supabaseUrl.replace(/\/+$/, "")}/auth/v1/`;
+  // 要求の URL（new URL で正規化した href）と比べるので、こちらも正規化する。
+  // 環境変数のホスト名が大文字、:443 の明示、末尾の / の有無に左右されない。
+  const authPrefix = new URL("auth/v1/", supabaseUrl.replace(/\/*$/, "/")).href;
 
   return async (input, init) => {
     const url = requestUrl(input);

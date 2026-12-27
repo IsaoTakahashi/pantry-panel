@@ -88,6 +88,8 @@ describe("createSupabaseFetch: Supabase Auth の 429", () => {
   it.each([
     ["末尾に / がある", `${SUPABASE_URL}/`],
     ["末尾に / がない", SUPABASE_URL],
+    ["ホスト名が大文字の", "https://EXAMPLE.supabase.co"],
+    ["ポート :443 を明示した", "https://example.supabase.co:443"],
   ])("supabaseUrl の%s場合も読み替える", async (_label, supabaseUrl) => {
     fetchStub.mockResolvedValue(rateLimited());
     const supabaseFetch = createSupabaseFetch(supabaseUrl);

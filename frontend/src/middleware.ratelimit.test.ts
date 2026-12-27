@@ -246,3 +246,21 @@ describe("リフレッシュトークンが本当に拒否された", () => {
     for (const line of cleared) expect(line).toMatch(/Max-Age=0/i);
   });
 });
+
+describe("middleware のセッション判定がすぐ終わる", () => {
+  it("打ち切り用のタイマーを残さない", async () => {
+    stubSupabase((url) =>
+      url.pathname === "/auth/v1/user"
+        ? json(refreshedSession().user)
+        : json({}, 404),
+    );
+    const middleware = await loadMiddleware();
+
+    const pending = middleware(requestWith("/invite", refreshedSession()));
+    await vi.advanceTimersByTimeAsync(0);
+    const res = await pending;
+
+    expect(res.status).toBe(200);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});

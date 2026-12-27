@@ -17,6 +17,6 @@ frontend/src/lib/jwtClaims.ts	e5a10f71aabc86e6d7f501078d9431f5c73455ed
 frontend/src/lib/sessionCookie.ts	265a40a47120e77c169f30b2e6c49441d535fb3a
 frontend/src/lib/sessionOutcome.ts	c1e0586d531a0dc1d3edbb96ff1cbf5f4bdb7e23
 frontend/src/lib/supabaseClient.ts	cde6e410615dcf5e02f4e3ec96f6bc9abcaa4de6
-frontend/src/lib/supabaseFetch.ts	0b15a21e69050bdbccc40405a14c308d34194f50
+frontend/src/lib/supabaseFetch.ts	3d5d0a389f70bd017f81e113f661ecc085963752
 frontend/src/lib/supabaseServerClient.ts	89f20d86083ef3bef286420da31085409eb575b7
 frontend/src/middleware.ts	40114ebda5e2c3854a0b302b0d2821ecffe3eb2c
