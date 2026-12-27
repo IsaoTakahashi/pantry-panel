@@ -53,11 +53,8 @@ function cooldownMs(retryAfter: string | null): number {
   return Math.min(Math.max(seconds * 1000, MIN_COOLDOWN_MS), MAX_COOLDOWN_MS);
 }
 
-function rateLimitedResponse(): Response {
-  return new Response(null, {
-    status: 503,
-    statusText: RATE_LIMITED_STATUS_TEXT,
-  });
+function syntheticUnavailable(statusText: string): Response {
+  return new Response(null, { status: 503, statusText });
 }
 
 /**
@@ -65,19 +62,34 @@ function rateLimitedResponse(): Response {
  *
  * 元の fetch は呼び出しのたびに globalThis.fetch を読む（テストの
  * vi.stubGlobal で差し替えられるように、読み込み時に固定しない）。
+ *
+ * @param signal middleware が判定を打ち切るときに中断する signal（design D5）。
+ *   中断後の Auth の要求はネットワークに出さずに 503 を返し、送信中の Auth の
+ *   要求には signal を渡して中断する。打ち切った後に auth-js の再試行が更新に
+ *   成功し、新しいリフレッシュトークンが cookie に書かれずに捨てられるのを防ぐ。
+ *   Auth 以外の要求には渡さない。
  */
-export function createSupabaseFetch(supabaseUrl: string): typeof fetch {
+export function createSupabaseFetch(
+  supabaseUrl: string,
+  signal?: AbortSignal,
+): typeof fetch {
   const authPrefix = `${supabaseUrl.replace(/\/+$/, "")}/auth/v1/`;
 
   return async (input, init) => {
     const url = requestUrl(input);
     const isAuth = url.href.startsWith(authPrefix);
     const isRefresh = isAuth && isRefreshRequest(url);
+    if (isAuth && signal?.aborted) {
+      return syntheticUnavailable("Service Unavailable (aborted)");
+    }
     if (isRefresh && Date.now() < refreshBlockedUntil) {
-      return rateLimitedResponse();
+      return syntheticUnavailable(RATE_LIMITED_STATUS_TEXT);
     }
 
-    const res = await globalThis.fetch(input, init);
+    const res = await globalThis.fetch(
+      input,
+      isAuth && signal ? { ...init, signal } : init,
+    );
     if (res.status !== 429 || !isAuth) return res;
 
     const retryAfter = res.headers.get("retry-after");

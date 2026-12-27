@@ -238,3 +238,57 @@ describe("createSupabaseFetch: 429 の後に更新の要求を送らない期限
     expect(fetchStub).toHaveBeenCalledTimes(2);
   });
 });
+
+// proposal の S-9 (a)（design D5 のラッパー側）。middleware が判定を打ち切った後は、
+// そのリクエストから Supabase Auth に要求を出さない。
+describe("createSupabaseFetch: AbortSignal", () => {
+  // signal が中断されている、または中断されたら AbortError で reject し、
+  // そうでなければ 200 を返すスタブ。resolveNow が false なら応答を返さず待つ。
+  function abortableStub(resolveNow: boolean) {
+    return (_input: unknown, init?: RequestInit) =>
+      new Promise<Response>((resolve, reject) => {
+        const abort = () => reject(new DOMException("aborted", "AbortError"));
+        if (init?.signal?.aborted) return abort();
+        init?.signal?.addEventListener("abort", abort);
+        if (resolveNow) resolve(new Response("{}"));
+      });
+  }
+
+  it("中断前は Auth の要求を送り、送信中に中断すると要求も中断される", async () => {
+    fetchStub.mockImplementation(abortableStub(false));
+    const controller = new AbortController();
+    const supabaseFetch = createSupabaseFetch(SUPABASE_URL, controller.signal);
+
+    const pending = supabaseFetch(REFRESH_URL, { method: "POST" });
+    controller.abort();
+
+    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+    expect(fetchStub).toHaveBeenCalledTimes(1);
+  });
+
+  it("中断後は Auth の要求を送らずに 503 を返す", async () => {
+    const controller = new AbortController();
+    const supabaseFetch = createSupabaseFetch(SUPABASE_URL, controller.signal);
+    controller.abort();
+
+    const res = await supabaseFetch(
+      `${SUPABASE_URL}/auth/v1/.well-known/jwks.json`,
+    );
+
+    expect(res.status).toBe(503);
+    expect(fetchStub).not.toHaveBeenCalled();
+  });
+
+  it("Auth 以外の要求は中断の影響を受けない", async () => {
+    fetchStub.mockImplementation(abortableStub(true));
+    const controller = new AbortController();
+    const supabaseFetch = createSupabaseFetch(SUPABASE_URL, controller.signal);
+    controller.abort();
+
+    const rest = await supabaseFetch(`${SUPABASE_URL}/rest/v1/stock_items`);
+    const storage = await supabaseFetch(`${SUPABASE_URL}/storage/v1/object/x`);
+
+    expect(rest.status).toBe(200);
+    expect(storage.status).toBe(200);
+  });
+});
