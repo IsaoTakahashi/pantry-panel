@@ -44,7 +44,7 @@ function makeSession(expiresInSeconds: number, refreshToken: string): Session {
     access_token: [
       base64url({ alg: "ES256", typ: "JWT", kid: "test-kid" }),
       base64url({ sub: "user-1", exp, role: "authenticated" }),
-      "signature",
+      base64url({ sig: "test" }),
     ].join("."),
     refresh_token: refreshToken,
     token_type: "bearer",
@@ -130,5 +130,119 @@ describe("middleware のセッション判定が 5 秒を超える", () => {
     expect(tokenRequestsAtTimeout).toBeGreaterThan(0);
     await vi.advanceTimersByTimeAsync(30_000);
     expect(countRequests("/auth/v1/token")).toBe(tokenRequestsAtTimeout);
+  });
+});
+
+function rateLimited(): Response {
+  return json(
+    { code: "over_request_rate_limit", message: "Request rate limit reached" },
+    429,
+  );
+}
+
+// 更新に成功したときの新しいセッション。アクセストークンは HS256 にして、
+// getClaims() が JWKS ではなく /auth/v1/user で確かめるようにする（署名を
+// 作らずに済ませるため）。
+function refreshedSession(): Session {
+  const session = makeSession(3600, "rotated-refresh-token");
+  const exp = session.expires_at;
+  return {
+    ...session,
+    access_token: [
+      base64url({ alg: "HS256", typ: "JWT" }),
+      base64url({ sub: "user-1", exp, role: "authenticated" }),
+      base64url({ sig: "test" }),
+    ].join("."),
+  };
+}
+
+// S-4
+describe("期限切れのトークンの更新に 429 が返る", () => {
+  it("リダイレクトせず cookie を消さない。429 が収まった後は更新して新しい cookie を返す", async () => {
+    let rateLimitActive = true;
+    const rotated = refreshedSession();
+    stubSupabase((url) => {
+      if (url.pathname === "/auth/v1/token") {
+        return rateLimitActive ? rateLimited() : json(rotated);
+      }
+      if (url.pathname === "/auth/v1/user") return json(rotated.user);
+      return json({}, 404);
+    });
+    const middleware = await loadMiddleware();
+    const expired = makeSession(-60, "valid-refresh-token");
+
+    const first = middleware(requestWith("/invite", expired));
+    await vi.advanceTimersByTimeAsync(5_000);
+    const firstRes = await first;
+
+    expect(firstRes.status).not.toBe(307);
+    expect(firstRes.headers.get("location")).toBeNull();
+    expect(authSetCookies(firstRes)).toEqual([]);
+
+    // 429 が収まった後（ラッパーが更新を止める期限の 30 秒を過ぎた後）。
+    rateLimitActive = false;
+    await vi.advanceTimersByTimeAsync(31_000);
+    const second = middleware(requestWith("/invite", expired));
+    await vi.advanceTimersByTimeAsync(0);
+    const secondRes = await second;
+
+    expect(secondRes.status).toBe(200);
+    expect(authSetCookies(secondRes).join("\n")).toContain(
+      buildSessionCookies(SUPABASE_URL, rotated)[0].value,
+    );
+  });
+});
+
+// S-5
+describe("期限内のトークンで JWKS の取得に 429 が返る", () => {
+  it("リダイレクトせず cookie を消さない", async () => {
+    stubSupabase((url) =>
+      url.pathname === "/auth/v1/.well-known/jwks.json"
+        ? rateLimited()
+        : json({}, 404),
+    );
+    const middleware = await loadMiddleware();
+
+    const pending = middleware(
+      requestWith("/invite", makeSession(3600, "valid-refresh-token")),
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    const res = await pending;
+
+    // 前提: JWKS で署名を確かめに行っている（/user に流れていない）。
+    expect(countRequests("/auth/v1/.well-known/jwks.json")).toBe(1);
+    expect(res.status).not.toBe(307);
+    expect(res.headers.get("location")).toBeNull();
+    expect(authSetCookies(res)).toEqual([]);
+  });
+});
+
+// S-6
+describe("リフレッシュトークンが本当に拒否された", () => {
+  it("これまでどおり /login へリダイレクトし、cookie を消す", async () => {
+    stubSupabase((url) =>
+      url.pathname === "/auth/v1/token"
+        ? json(
+            {
+              code: "refresh_token_not_found",
+              message: "Invalid Refresh Token: Refresh Token Not Found",
+            },
+            400,
+          )
+        : json({}, 404),
+    );
+    const middleware = await loadMiddleware();
+
+    const pending = middleware(
+      requestWith("/invite", makeSession(-60, "revoked-refresh-token")),
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    const res = await pending;
+
+    expect(res.status).toBe(307);
+    expect(new URL(res.headers.get("location") ?? "").pathname).toBe("/login");
+    const cleared = authSetCookies(res);
+    expect(cleared.length).toBeGreaterThan(0);
+    for (const line of cleared) expect(line).toMatch(/Max-Age=0/i);
   });
 });
