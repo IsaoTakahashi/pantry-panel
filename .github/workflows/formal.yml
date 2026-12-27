@@ -43,6 +43,8 @@ on:
       - 'frontend/src/lib/sessionCookie.ts'
       - 'frontend/src/lib/sessionOutcome.ts'
       - 'frontend/src/lib/supabaseClient.ts'
+      - 'frontend/src/lib/supabaseFetch.ts'
+      - 'frontend/src/lib/supabaseServerClient.ts'
       - 'frontend/src/lib/useStockItemsRealtime.ts'
       - 'frontend/src/middleware.ts'
 

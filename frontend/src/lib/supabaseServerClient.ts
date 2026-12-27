@@ -1,5 +1,6 @@
 import { type CookieMethodsServer, createServerClient } from "@supabase/ssr";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { createSupabaseFetch } from "./supabaseFetch";
 
 // このファイルは意図的にモジュールレベルキャッシュを持たない
 // （frontend/src/lib/supabaseClient.ts のブラウザ用クライアントとは逆の設計）。
@@ -37,11 +38,15 @@ import type { SupabaseClient } from "@supabase/supabase-js";
  *   cookie の書き込みだけに使い、レスポンス側の header に反映し忘れると、認証 cookie を
  *   含むレスポンスが CDN・リバースプロキシにキャッシュされ、あるユーザーのセッション
  *   token が別のユーザーに漏洩する恐れがある。
+ * @param signal 省略可。中断した後は、このクライアントから Supabase Auth に要求を
+ *   出さない（送信中の要求も中断する）。middleware がセッション判定を打ち切る
+ *   ときに使う（Issue #393 design D5、supabaseFetch.ts）。
  * @returns Supabase env vars が未設定の場合は null（frontend/src/lib/supabaseClient.ts
  *   のブラウザ用クライアントと同じ convention）
  */
 export function createSupabaseServerClient(
   cookies: CookieMethodsServer,
+  signal?: AbortSignal,
 ): SupabaseClient | null {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
@@ -49,5 +54,10 @@ export function createSupabaseServerClient(
     console.warn("Supabase env vars not set, server auth disabled");
     return null;
   }
-  return createServerClient(url, key, { cookies });
+  // Supabase Auth の 429 でセッションを消さないよう、fetch を包んで渡す
+  // （Issue #393、supabaseFetch.ts）。
+  return createServerClient(url, key, {
+    cookies,
+    global: { fetch: createSupabaseFetch(url, signal) },
+  });
 }

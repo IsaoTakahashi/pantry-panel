@@ -1,4 +1,4 @@
-import type { CookieOptions } from "@supabase/ssr";
+import type { CookieMethodsServer, CookieOptions } from "@supabase/ssr";
 import { type NextRequest, NextResponse } from "next/server";
 import { AUTH_TOKEN_COOKIE_PATTERN } from "@/lib/authCookie";
 import {
@@ -30,6 +30,11 @@ const EXCLUDED_PATHS = [
   "/auth/callback",
   "/auth/clear-session",
 ];
+
+// セッション判定（getClaims()）の上限時間（Issue #393 design D5）。auth-js は
+// 更新が一時障害で失敗すると最大約 25 秒再試行するので、Vercel の middleware の
+// 応答時間の上限に当たらないよう打ち切って判定不能として通す。
+const CLAIMS_TIMEOUT_MS = 5_000;
 
 function matchesPath(pathname: string, paths: string[]): boolean {
   return paths.some(
@@ -73,7 +78,7 @@ export async function middleware(request: NextRequest) {
     return response;
   }
 
-  const supabase = createSupabaseServerClient({
+  const cookieMethods: CookieMethodsServer = {
     getAll() {
       return request.cookies.getAll();
     },
@@ -102,7 +107,16 @@ export async function middleware(request: NextRequest) {
       // 上書きではなくマージしておく。
       cacheHeaders = { ...cacheHeaders, ...headers };
     },
-  });
+  };
+  // 判定を打ち切ったときに中断する。中断後、このリクエストのクライアントは
+  // Supabase Auth に要求を出さない。打ち切った後に auth-js の再試行が更新に
+  // 成功すると、入れ替わったリフレッシュトークンが cookie に書かれずに捨てられ、
+  // 古いトークンの使い回しでセッションごと失効しうるため（design D5）。
+  const claimsAbort = new AbortController();
+  const supabase = createSupabaseServerClient(
+    cookieMethods,
+    claimsAbort.signal,
+  );
 
   // Supabase env vars が未設定の場合は fail open（REST CRUD など他の箇所と同じ convention）。
   if (!supabase) return response;
@@ -112,9 +126,22 @@ export async function middleware(request: NextRequest) {
   // middleware は Go API を呼ばない。
   let outcome: SessionOutcome;
   const claimsStart = performance.now();
+  let timeoutId: ReturnType<typeof setTimeout> | undefined;
+  const timedOut = new Promise<"timeout">((resolve) => {
+    timeoutId = setTimeout(() => resolve("timeout"), CLAIMS_TIMEOUT_MS);
+  });
   try {
-    const { data, error } = await supabase.auth.getClaims();
-    outcome = classifySessionResult(data !== null, error);
+    const result = await Promise.race([supabase.auth.getClaims(), timedOut]);
+    if (result === "timeout") {
+      // 判定不能として通す。リダイレクトも cookie の書き換えもしない。
+      claimsAbort.abort();
+      console.warn(
+        `middleware: getClaims did not finish within ${CLAIMS_TIMEOUT_MS}ms, failing open (session refresh not confirmed)`,
+      );
+      outcome = "undetermined";
+    } else {
+      outcome = classifySessionResult(result.data !== null, result.error);
+    }
   } catch (err) {
     // リフレッシュ処理自体が例外を投げても fail open。未ログイン扱いにはせず、
     // 「セッション状態が確認できなかった」として素通りさせる（保護ルートで
@@ -124,6 +151,8 @@ export async function middleware(request: NextRequest) {
       err,
     );
     outcome = "undetermined";
+  } finally {
+    clearTimeout(timeoutId);
   }
   const claimsDurationMs = performance.now() - claimsStart;
 

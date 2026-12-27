@@ -10,6 +10,8 @@ CONSTANTS
     ClearCookieOnRedirect,  \* middleware clears the auth cookie when it redirects to /login (#266)
     KeyUnavailableStatus,   \* Go API status when it cannot resolve the signing key: 503 now, 401 in #309
     AllowRateLimit,         \* Supabase Auth may answer 429
+    RateLimitRetryable,     \* the app maps a 429 from Supabase Auth to 503 (supabaseFetch.ts, #393);
+                            \* FALSE: auth-js sees the 429 as is (before #393)
     StrictValidity,         \* a keyRevoked token with a usable refresh token counts as a valid session
     MaxNavigations,         \* bounds on user navigations and environment events
     MaxExpiries,
@@ -57,15 +59,20 @@ ValidSession ==
     \/ cookie = "expired" /\ refreshable
     \/ StrictValidity /\ cookie = "keyRevoked" /\ refreshable
 
-\* --- auth-js 2.120.0 -----------------------------------------------------------
+\* --- auth-js 2.120.1 -----------------------------------------------------------
+
+\* Supabase Auth as auth-js sees it. supabaseFetch.ts turns a 429 into a 503,
+\* which auth-js treats like "down" (AuthRetryableFetchError).
+AuthSeen == IF RateLimitRetryable /\ auth = "rateLimited" THEN "down" ELSE auth
 
 \* Refreshing with the refresh token: the expired-token refresh in getClaims()
 \* and getSession(), and refreshSession() via refreshAccessToken(). 5xx and
-\* network errors are transient; a refused refresh token and 429 are rejections.
+\* network errors are transient; a refused refresh token and a 429 that reaches
+\* auth-js are rejections.
 Refresh ==
-    CASE auth = "up" /\ refreshable -> "refreshed"
-      [] auth = "down"              -> "unconfirmed"
-      [] OTHER                      -> "rejected"
+    CASE AuthSeen = "up" /\ refreshable -> "refreshed"
+      [] AuthSeen = "down"              -> "unconfirmed"
+      [] OTHER                          -> "rejected"
 
 \* The cookie after auth-js refreshed an expired token, before the app acts on
 \* the result. A rejection removes the session only when the access token has
@@ -79,11 +86,11 @@ CookieAfterAuthJs ==
 
 \* fetchJwk(): a kid missing from the in-memory JWKS (or a stale cache) means a
 \* request to /.well-known/jwks.json; 5xx and network errors are retryable,
-\* 429 is an AuthApiError.
+\* a 429 that reaches auth-js is an AuthApiError.
 JwksFetch ==
-    CASE auth = "up"   -> "ok"
-      [] auth = "down" -> "undetermined"
-      [] OTHER         -> "unauthenticated"
+    CASE AuthSeen = "up"   -> "ok"
+      [] AuthSeen = "down" -> "undetermined"
+      [] OTHER             -> "unauthenticated"
 
 \* middleware.ts: getClaims() classified by classifySessionResult().
 \* jwksCached: this server instance holds a fresh JWKS with the token's kid.
@@ -92,7 +99,7 @@ Claims(jwksCached) ==
       [] cookie = "fresh"      -> IF jwksCached \/ JwksFetch = "ok" THEN "authenticated" ELSE JwksFetch
       [] cookie = "forged"     -> IF jwksCached \/ JwksFetch = "ok" THEN "unauthenticated"  \* AuthInvalidJwtError
                                                                     ELSE JwksFetch
-      [] cookie = "keyRevoked" -> IF auth = "down" THEN "undetermined"      \* the kid is never cached
+      [] cookie = "keyRevoked" -> IF AuthSeen = "down" THEN "undetermined"  \* the kid is never cached
                                                    ELSE "unauthenticated"   \* getUser() AuthApiError, or JWKS 429
       [] cookie = "expired"    -> CASE Refresh = "refreshed"   -> "authenticated"
                                     [] Refresh = "unconfirmed" -> "undetermined"
@@ -105,7 +112,7 @@ HasClientSession ==
 
 \* signOut() (scope global): removes the session unless Supabase Auth fails
 \* the logout request with something other than 401/403/404.
-CookieAfterSignOut(c) == IF auth = "up" THEN "none" ELSE c
+CookieAfterSignOut(c) == IF AuthSeen = "up" THEN "none" ELSE c
 
 \* --- helpers ---------------------------------------------------------------------
 
