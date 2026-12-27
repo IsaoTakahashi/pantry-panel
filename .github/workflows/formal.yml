@@ -1,23 +1,39 @@
 name: Formal
 
-# TLA+ models under tools/ (tools/tla/check.sh). A verdict that differs from
-# expect.tsv fails the job; drift from covered.tsv is only a warning.
-# Keep paths in step with every tools/<model>/covered.tsv: tools/tla/test.sh
-# fails when a covered file is missing here.
+# TLA+ models under tools/ (tools/tla/check.sh) and Alloy models under
+# tools/alloy/ (tools/alloy/check.sh). A verdict that differs from its
+# expectation fails the job; drift from covered.tsv is only a warning.
+# Keep paths in step with every tools/<model>/covered.tsv and
+# tools/alloy/<model>/covered.tsv: tools/tla/test.sh and tools/alloy/test.sh
+# fail when a covered file is missing here.
 on:
   pull_request:
     paths:
       - 'tools/tla/**'
+      - 'tools/alloy/**'
+      - 'tools/formal/**'
       - 'tools/auth-session/**'
       - 'tools/wanttobuy-delete/**'
       - 'tools/stock-items-sync/**'
       - 'tools/active-group/**'
       - '.github/workflows/formal.yml'
       - '.mise.toml'
+      - 'backend/db/migrations/003_stock_items_rls.sql'
+      - 'backend/db/migrations/005_add_groups.sql'
+      - 'backend/db/migrations/006_add_group_id_to_stock_items.sql'
+      - 'backend/db/migrations/007_update_rls_policies.sql'
+      - 'backend/db/migrations/008_stock_items_group_id_not_null.sql'
+      - 'backend/db/migrations/010_fix_group_members_rls_recursion.sql'
+      - 'backend/db/migrations/011_fix_stock_items_name_unique_scope.sql'
+      - 'backend/db/migrations/012_create_render_timings.sql'
+      - 'backend/db/migrations/013_restrict_api_role_table_access.sql'
+      - 'backend/handler/group.go'
       - 'backend/handler/stock_item.go'
       - 'backend/main.go'
       - 'backend/middleware/auth.go'
       - 'backend/middleware/keyfunc.go'
+      - 'backend/repository/group.go'
+      - 'backend/repository/group_pg.go'
       - 'backend/repository/stock_item_pg.go'
       - 'frontend/next.config.ts'
       - 'frontend/src/app/auth/clear-session/route.ts'
@@ -132,6 +148,43 @@ jobs:
             sed -n '/^DRIFT/,$p' "$RUNNER_TEMP/check.log" | grep -E '^ {8}[^ ]' | grep -v 'Re-check' |
               while read -r file; do
                 echo "::warning file=${file%% *}::tools/active-group models this file and it changed; re-check the model, then run tools/tla/check.sh --rehash tools/active-group"
+              done
+            exit 0
+          fi
+          exit "$status"
+
+  alloy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      # Only java from .mise.toml; the other tools there are not needed here.
+      - uses: jdx/mise-action@v5
+        with:
+          install_args: java
+
+      # check.sh holds the Alloy version and the jar's hash.
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/pantry-panel-alloy
+          key: alloy-${{ hashFiles('tools/alloy/check.sh') }}
+
+      - name: Self-test the checker
+        run: tools/alloy/test.sh
+
+      - name: Check group-data
+        # Runs even when the self-test failed, so every verdict shows.
+        if: ${{ !cancelled() }}
+        # shell: bash adds pipefail, so the pipe into tee keeps check.sh's exit code.
+        shell: bash
+        run: |
+          status=0
+          tools/alloy/check.sh tools/alloy/group-data | tee "$RUNNER_TEMP/check.log" || status=${PIPESTATUS[0]}
+          if [ "$status" = 2 ]; then
+            sed -n '/^DRIFT/,$p' "$RUNNER_TEMP/check.log" | grep -E '^ {8}[^ ]' | grep -v 'Re-check' |
+              while read -r file; do
+                echo "::warning file=${file%% *}::tools/alloy/group-data models this file and it changed; re-check the model, then run tools/alloy/check.sh --rehash tools/alloy/group-data"
               done
             exit 0
           fi
