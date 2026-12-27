@@ -151,3 +151,15 @@ cookie=keyRevoked, refreshable=TRUE, auth=up
 `Current` から、middleware が `/login` へ送るときの cookie の削除（#266）だけを外した設定。結果は pass（両方の性質が成り立つ）。
 
 いまの `/stock-items` は middleware を通らない。keyRevoked のまま `/login` に戻っても、ブラウザが `/stock-items` へ送り、SSR は Go API の 503 でページを表示して止まる。forged なら、SSR が 401 を受けて `/auth/clear-session` が cookie を消すか、クライアントの取得が 401 を受けて signOut が cookie を消す。そのため、#266 の削除は、いまは二重の守りになっている。なお、keyRevoked のトークンで `/stock-items` が 503 のまま表示されて止まるのは `Current` でも同じで、#266 の削除の有無とは関係しない（モデルはスライディング更新を `ClientCheck` にまとめているので、その更新で新しい鍵のトークンに替わる経路は表していない）。`/stock-items` を再び middleware に通すなら、この削除は必須に戻る（`Incident260` がその組み合わせ）。
+
+## 鍵の失効は手順で防ぐ（既知の穴 B、#394）
+
+既知の穴 B（`CurrentKeyRevoked`）は、コードで塞がず、署名鍵を失効させる手順で防ぐと決めた（2026-12-27、openspec の `ssr-session-auth` の要件「署名鍵は期限切れを待ってから失効させる」）。そのため `expect.tsv` の期待は fail のまま残す。反例は、手順を守らずに失効させたときの挙動を示す。
+
+手順:
+
+1. Supabase の JWT Signing Keys で、新しい鍵に切り替える（古い鍵は失効させずに残す）
+2. アクセストークンの有効期限（Authentication → Sessions の設定）以上の時間を待つ。古い鍵で署名された期限内のトークンが無くなる
+3. 古い鍵を失効させる
+
+鍵の漏えいなどで待てないときは、すぐ失効させる。そのとき、古い鍵で署名された期限内のトークンを持つ利用者は、保護ページで `/login` へ送られてログインし直す。`/stock-items` では Go API が 503 を返し、スライディング更新で新しい鍵のトークンに替わるまで一覧を取得できない。これは受け入れる挙動として扱う。
