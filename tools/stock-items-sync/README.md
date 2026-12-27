@@ -67,7 +67,7 @@ d=$(mktemp -d) && cp tools/stock-items-sync/model/StockItemsSync.tla "$d/" &&
 | 上書き（`Masked`） | `withOptimisticWantToBuy`（196〜205 行目）。`optimisticWantToBuyRef` に、保留中の切り替えの商品の押した値がある | 保留中でコミット済みの切り替え t について、`t.id ∈ x.tgt` かつ `x.id > t.w.id` の書き込み x を除く。`MaskNewer = FALSE` なら何も除かない。下の「楽観的な上書き」 |
 | `ToggleStart` | `handleToggleWantToBuy` の Map への登録（557 行目）と先行反映（559〜563 行目） | 印 `optimistic` を付け、クリック時の一覧を `base` に残す。Map の中身は、保留中の切り替えの集合 `toggles` と同じ |
 | `ToggleCommit(t)` | PATCH（`{ wantToBuy: !item.wantToBuy }`、565〜570 行目）がコミットされる | `db` に書き込みを足し、Realtime の通知を 1 つ増やす |
-| `ToggleOk(t)` | 応答が届き `applyMutation`（571 行目）→ `applyLocal`、そのあと Map から消す（572 行目） | `ApplyLocal(t.w)` のあと印を消す。`ApplyLocal` の上書きは t を含む（同じステップで `toggles` から t を外すが、`Masked` は外す前の `toggles` で決める） |
+| `ToggleOk(t)` | 応答が届き `applyMutation`（571 行目）→ `applyLocal`、そのあと Map から消す（572 行目） | `ApplyLocal(t.w)` のあと印を消す。`ApplyLocal` の上書きは t を含む（同じステップで `toggles` から t を外すが、`Masked` は外す前の `toggles` で決める）。`applyLocal` の `setItems` に渡す関数は描画のときに走ることがあり、572 行目は `await applyMutation` の後なので、Map を消したあとに走りうる。t の商品については、`replaceStockItem` が押した値を持つ w1 の行を書くので、上書きがあってもなくても結果は同じ |
 | `ToggleFailUncommitted(t)` | PATCH がコミットされずに失敗し、catch（574〜590 行目）。Map を先に消す（575 行目） | 書き戻し（下）、`RefetchAfterToggleFailure` なら取り直し（種類 `toggle`）。catch は同期的なので 1 ステップ。上書きはしない |
 | `ToggleFailCommitted(t)` | PATCH はコミットされたが応答が失われ（`api.ts` の `updateStockItem` の時間切れ、67〜84 行目）、catch | 同上 |
 | `Deliver` | `useStockItemsRealtime.ts` の postgres_changes（44〜48 行目）と SUBSCRIBED（49〜55 行目）→ `handleRealtimeChange`（480〜485 行目） | 通知を 1 つ減らし、連番を振って取得を発行する（種類 `realtime`） |
@@ -85,6 +85,8 @@ d=$(mktemp -d) && cp tools/stock-items-sync/model/StockItemsSync.tla "$d/" &&
 - PATCH のコミット前に隠れる書き込み。コミットされれば t.w より前なので上書きされ、失敗すれば catch の取り直しで戻る
 - 自分の別の切り替えの書き込みが隠れること。同じ商品の切り替えは重ならない（#411）ので、保留中の切り替えより後の自分の切り替えは別の商品
 - 他の端末の書き込みが押した値と同じ値を書く場合。`tgt` に含めない書き込み（隠れない）として表される
+
+`Masked` は上限を広げると（`MaxRemote` ≥ 2）広めになる。他の端末の書き込み x が隠れたあと、別の書き込み y がその商品を押した値に戻しても、x は隠れたままになる。実際の画面の値は DB と同じなのに `shown ≠ db` になり、偽の反例が出る。CI の上限（`MaxRemote = 1`）では起きない。fail を期待する設定では反例を余計に出すだけなので安全側だが、pass を期待する設定の上限を広げる前には、y が x を上書きすることを `Masked` に入れて精密にする
 
 ## 抽象化の前提
 
