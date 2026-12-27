@@ -72,7 +72,7 @@ AuthSeen == IF RateLimitRetryable /\ auth = "rateLimited" THEN "down" ELSE auth
 Refresh ==
     CASE AuthSeen = "up" /\ refreshable -> "refreshed"
       [] AuthSeen = "down"              -> "unconfirmed"
-      [] OTHER                      -> "rejected"
+      [] OTHER                          -> "rejected"
 
 \* The cookie after auth-js refreshed an expired token, before the app acts on
 \* the result. A rejection removes the session only when the access token has
@@ -90,7 +90,7 @@ CookieAfterAuthJs ==
 JwksFetch ==
     CASE AuthSeen = "up"   -> "ok"
       [] AuthSeen = "down" -> "undetermined"
-      [] OTHER         -> "unauthenticated"
+      [] OTHER             -> "unauthenticated"
 
 \* middleware.ts: getClaims() classified by classifySessionResult().
 \* jwksCached: this server instance holds a fresh JWKS with the token's kid.
