@@ -14,9 +14,9 @@
 
 ## 3. TLA+ モデル
 
-- [ ] 3.1 `AuthSession.tla` に `RateLimitRetryable` を足し、design D3 のとおり `Current`（429 を含めて pass）と `Incident393`（旧 `CurrentRateLimit`、fail）を作る。ほかの cfg に定数を足し、`expect.tsv` を更新して `tools/tla/check.sh tools/auth-session` が終了コード 0 か 2 で終わることを確かめる
-- [ ] 3.2 `covered.tsv` に `supabaseServerClient.ts` とラッパーのファイルを足し、`.github/workflows/formal.yml` の paths に足す。`--rehash` のあと `tools/tla/check.sh tools/auth-session` が 0、`tools/tla/test.sh` が通ることを確かめる
-- [ ] 3.3 README の設定の表、action と実装の対応、auth-js の挙動の表（429 はラッパーが 503 に読み替える）を直す
+- [x] 3.1 `AuthSession.tla` に `RateLimitRetryable` を足し、design D3 のとおり `Current`（429 を含めて pass）と `Incident393`（旧 `CurrentRateLimit`、fail）を作る。ほかの cfg に定数を足し、`expect.tsv` を更新して `tools/tla/check.sh tools/auth-session` が終了コード 0 か 2 で終わることを確かめる
+- [x] 3.2 `covered.tsv` に `supabaseServerClient.ts` とラッパーのファイルを足し、`.github/workflows/formal.yml` の paths に足す。`--rehash` のあと `tools/tla/check.sh tools/auth-session` が 0、`tools/tla/test.sh` が通ることを確かめる
+- [x] 3.3 README の設定の表、action と実装の対応、auth-js の挙動の表（429 はラッパーが 503 に読み替える）を直す
 
 ## 4. 検証
 

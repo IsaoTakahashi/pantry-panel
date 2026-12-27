@@ -22,14 +22,16 @@ tools/tla/check.sh --rehash tools/auth-session   # 実装と照合し直した�
 
 ## 設定と期待する判定
 
-| 設定 | `StockItemsRoute` | `ClearCookieOnRedirect` | `KeyUnavailableStatus` | `AllowRateLimit` | `StrictValidity` | 検査する性質 | 期待 |
-|------|------|------|------|------|------|------|------|
-| `Current` | cookieOnly | TRUE | 503 | FALSE | FALSE | `TypeOK`、`NoWrongLogout`、`EventuallySettles` | pass |
-| `Incident260` | middleware | FALSE | 503 | FALSE | FALSE | `EventuallySettles` | fail |
-| `Incident309` | cookieOnly | TRUE | 401 | FALSE | FALSE | `NoWrongLogout` | fail |
-| `CurrentRateLimit` | cookieOnly | TRUE | 503 | TRUE | FALSE | `NoWrongLogout` | fail（既知の穴 A） |
-| `CurrentKeyRevoked` | cookieOnly | TRUE | 503 | FALSE | TRUE | `NoWrongLogout` | fail（既知の穴 B） |
-| `NoClearCurrentRoute` | cookieOnly | FALSE | 503 | FALSE | FALSE | `TypeOK`、`NoWrongLogout`、`EventuallySettles` | pass |
+| 設定 | `StockItemsRoute` | `ClearCookieOnRedirect` | `KeyUnavailableStatus` | `AllowRateLimit` | `RateLimitRetryable` | `StrictValidity` | 検査する性質 | 期待 |
+|------|------|------|------|------|------|------|------|------|
+| `Current` | cookieOnly | TRUE | 503 | TRUE | TRUE | FALSE | `TypeOK`、`NoWrongLogout`、`EventuallySettles` | pass |
+| `Incident260` | middleware | FALSE | 503 | FALSE | TRUE | FALSE | `EventuallySettles` | fail |
+| `Incident309` | cookieOnly | TRUE | 401 | FALSE | TRUE | FALSE | `NoWrongLogout` | fail |
+| `Incident393` | cookieOnly | TRUE | 503 | TRUE | FALSE | FALSE | `NoWrongLogout` | fail |
+| `CurrentKeyRevoked` | cookieOnly | TRUE | 503 | FALSE | TRUE | TRUE | `NoWrongLogout` | fail（既知の穴、#394） |
+| `NoClearCurrentRoute` | cookieOnly | FALSE | 503 | FALSE | TRUE | FALSE | `TypeOK`、`NoWrongLogout`、`EventuallySettles` | pass |
+
+`RateLimitRetryable` は、アプリが Supabase Auth の 429 を一時障害として扱うか（`frontend/src/lib/supabaseFetch.ts` が 503 に読み替える、#393）。真なら、auth-js から見た Supabase Auth の状態（`AuthSeen`）で `rateLimited` を `down` と同じに扱う。`Incident393` は読み替える前の挙動（auth-js が 429 をそのまま受ける）。`AllowRateLimit` が偽の設定では `RateLimitRetryable` の値で判定は変わらない。
 
 `expect.tsv` の 3 列目に、fail の設定は破れるはずの性質を 1 つ、pass の設定は検査すべき性質をカンマ区切りで書く。`check.sh` は次のように照合する。
 
@@ -39,19 +41,19 @@ tools/tla/check.sh --rehash tools/auth-session   # 実装と照合し直した�
 
 fail を期待する設定には、破れるはずの性質だけを書く。TLC は最初に見つけた破れで止まるので、ほかの性質も書くと、別の性質の破れが先に出て食い違いになる。
 
-上限はどの設定も `MaxNavigations = 2`、`MaxExpiries = 2`、`MaxKeyRevocations = 1`、`MaxAuthChanges = 2`、`MaxRefreshRevocations = 1`。`Current` は約 10,600 状態で、1 秒ほどで終わる。
+上限はどの設定も `MaxNavigations = 2`、`MaxExpiries = 2`、`MaxKeyRevocations = 1`、`MaxAuthChanges = 2`、`MaxRefreshRevocations = 1`。`Current` は約 15,500 状態で、1 秒ほどで終わる。
 
 ## action と実装の対応
 
 | action | 実装 | モデルでの扱い |
 |--------|------|---------------|
-| `ServeProtected`（`Middleware`） | `frontend/src/middleware.ts` の `middleware`、`frontend/src/lib/sessionOutcome.ts` の `classifySessionResult`、`frontend/src/lib/authCookie.ts` の `AUTH_TOKEN_COOKIE_PATTERN`、`frontend/src/app/page.tsx` | `Claims` で 3 判定。JWKS をキャッシュ済みかは毎回非決定的に選ぶ。未認証なら `/login` へ。`ClearCookieOnRedirect` が真なら cookie を消す。通したら、保護ページを表示するか、`/` なら `/stock-items` へ送る（`app/page.tsx` のサーバー側の `redirect`） |
+| `ServeProtected`（`Middleware`） | `frontend/src/middleware.ts` の `middleware`、`frontend/src/lib/sessionOutcome.ts` の `classifySessionResult`、`frontend/src/lib/authCookie.ts` の `AUTH_TOKEN_COOKIE_PATTERN`、`frontend/src/lib/supabaseServerClient.ts` の `createSupabaseServerClient`、`frontend/src/lib/supabaseFetch.ts` の `createSupabaseFetch`、`frontend/src/app/page.tsx` | `Claims` で 3 判定。JWKS をキャッシュ済みかは毎回非決定的に選ぶ。未認証なら `/login` へ。`ClearCookieOnRedirect` が真なら cookie を消す。通したら、保護ページを表示するか、`/` なら `/stock-items` へ送る（`app/page.tsx` のサーバー側の `redirect`） |
 | `ServeStockRoute` | `frontend/src/lib/authRedirects.ts` の `stockItemsLoginRedirects`（`frontend/next.config.ts` の redirects）、`middleware.ts` の `config.matcher`（`stock-items$` を除外） | cookieOnly: cookie が無いときだけ `/login`。middleware（#260 当時）: `Middleware` と同じ |
 | `ServeSsr`、`GoApi` | `frontend/src/app/stock-items/getInitialStockItems.ts` の `getInitialStockItems`（cookie の読み出しは `frontend/src/lib/sessionCookie.ts`、exp は `frontend/src/lib/jwtClaims.ts`）、`backend/middleware/auth.go` の `NewJWTAuth`、`backend/middleware/keyfunc.go` の `NewKeyStoreFirstKeyfunc`、`backend/main.go`（JWKS の取得の設定） | cookie が無いか期限切れなら API を呼ばずに表示。401 なら `/auth/clear-session` へ。200 と 503 は表示。鍵を解決できないときの応答が `KeyUnavailableStatus`（`ErrSigningKeyUnavailable` → 503）。`GoApi` は fresh に 200 か `KeyUnavailableStatus`、keyRevoked に `KeyUnavailableStatus`、forged に 401（kid が JWKS にあり署名が合わない）か `KeyUnavailableStatus`（kid が未知）、expired に 401 を返す。注: Go の鍵ストアが失効前の鍵を持ったままなら、keyRevoked にも 200 を返しうるが、モデルには入れていない（cookie を消す経路が増えないため） |
 | `ServeClearSession` | `frontend/src/app/auth/clear-session/route.ts` の `GET` | cookie を消して `/login` へ |
 | `ServeLogin` | `middleware.ts` の `EXCLUDED_PATHS` | `/login` は middleware を通らずに表示 |
 | `ClientCheck` | `frontend/src/contexts/AuthContext.tsx` の `getSession()` の effect、`frontend/src/app/login/page.tsx` の `LoginContent` の `router.push("/stock-items")`、`frontend/src/app/invite/page.tsx` の `router.push("/stock-items")`、`frontend/src/components/AuthGuard.tsx` | ページの表示後に一度だけ判定する。`/login` でセッションありなら `/stock-items` へ。保護ページでは、表示を続けるか `/stock-items` へ移るかを非決定的に選ぶ（`/invite` はグループの owner でなければ、セッションが無くても `/stock-items` へ push する）。`/stock-items` は自動で遷移しない（`AuthGuard` の `/no-group` への push はグループの扱いなので、モデルの外） |
-| `ClientFetch` | `frontend/src/app/stock-items/useStockItems.ts` の `handleStaleRejection`、`frontend/src/lib/supabaseClient.ts` の `refreshAccessToken`、`frontend/src/app/stock-items/StockItemsClient.tsx` の `onAccessDenied`、`AuthContext.tsx` の `signOut` | `/stock-items` の表示後、セッションがあれば一度だけ Go API から取得する。401 なら `refreshSession()` を 1 回試す。offline（通信エラー）なら何もしない。refreshed なら取り直し、それも 401 なら signOut。denied（拒否、429 を含む）でも signOut。signOut は cookie を消して `/login` へ `replace` する。ただし Supabase Auth がログアウトの要求に 401・403・404 以外の失敗（通信エラー、5xx、429）を返すと、auth-js はセッションを消さない（`_signOut`、scope global）ので、cookie を残したまま `/login` へ移る |
+| `ClientFetch` | `frontend/src/app/stock-items/useStockItems.ts` の `handleStaleRejection`、`frontend/src/lib/supabaseClient.ts` の `refreshAccessToken`、`frontend/src/app/stock-items/StockItemsClient.tsx` の `onAccessDenied`、`AuthContext.tsx` の `signOut` | `/stock-items` の表示後、セッションがあれば一度だけ Go API から取得する。401 なら `refreshSession()` を 1 回試す。offline（通信エラー）なら何もしない。refreshed なら取り直し、それも 401 なら signOut。denied（拒否）でも signOut。429 は `RateLimitRetryable` が真なら offline（`supabaseClient.ts` の `createBrowserClient` に `supabaseFetch.ts` を渡している）、偽なら denied。signOut は cookie を消して `/login` へ `replace` する。ただし Supabase Auth がログアウトの要求に 401・403・404 以外の失敗（通信エラー、5xx、429）を返すと、auth-js はセッションを消さない（`_signOut`、scope global）ので、cookie を残したまま `/login` へ移る |
 | `Navigate` | ユーザーの操作 | `/stock-items` か保護ページを開く（`MaxNavigations` 回まで） |
 | `Expire`、`RevokeKey`、`ChangeAuth`、`RevokeRefreshToken` | 環境 | 期限切れ、鍵の失効、Supabase Auth の状態の変化、リフレッシュトークンの失効（それぞれ上限まで） |
 
@@ -61,10 +63,13 @@ fail を期待する設定には、破れるはずの性質だけを書く。TLC
 - 期限切れは `fresh` からだけ起きる（`keyRevoked` のトークンの期限切れは扱わない）
 - クライアントの 401 → signOut は、実装では保存済みの古い一覧を表示しているとき（`handleStaleRejection`）だけ通る。それ以外の取得の 401 はエラー表示だけになる。モデルはどの取得でもこの経路を通りうるとしている（cookie を消す経路を広く取る側の近似）
 - `RefreshDiscarded`（別タブとの競合）は扱わない
+- middleware のセッション判定の 5 秒の打ち切り（`middleware.ts`、#393）と、429 の後に更新の要求を送らない期限（`supabaseFetch.ts`）は扱わない。どちらも判定不能・一時障害を増やすだけで、cookie を消す経路を増やさない
 
-## auth-js の挙動（2.120.0）
+## auth-js の挙動（2.120.1）
 
-モデルは `frontend/node_modules/@supabase/auth-js` 2.120.0 の挙動を前提にする。auth-js の版を上げる PR では、この表を見直す。
+モデルは `frontend/node_modules/@supabase/auth-js` 2.120.1 の挙動を前提にする。auth-js の版を上げる PR では、この表を見直す。
+
+表の rateLimited は、auth-js が 429 をそのまま受けたとき（`RateLimitRetryable` が偽）の挙動。アプリは `supabaseFetch.ts` で Supabase Auth の 429 を 503 に読み替えるので、今のコード（`RateLimitRetryable` が真）では auth-js から見て down と同じになる。
 
 | 呼び出し | cookie | Supabase Auth | 結果 |
 |---------|--------|--------|------|
@@ -83,7 +88,7 @@ fail を期待する設定には、破れるはずの性質だけを書く。TLC
 | `refreshSession()`（`refreshAccessToken`） | 問わない | up かつリフレッシュトークンが有効 / down / それ以外 | refreshed（cookie は fresh）/ offline / denied。拒否で auth-js がセッションを消すのは、アクセストークンが期限切れのときだけ |
 | `signOut()`（scope global） | 問わない | up / それ以外 | セッションを消す / 消さない（ログアウトの要求が 401・403・404 以外で失敗すると、エラーを返して終わる） |
 
-429 が拒否になるのは、`lib/fetch.js` の `NETWORK_ERROR_CODES`（500〜504、520〜530）に 429 が無く、`AuthRetryableFetchError` にならないため。
+429 が拒否になるのは auth-js の素の挙動で、`lib/fetch.js` の `NETWORK_ERROR_CODES`（500〜504、520〜530）に 429 が無く、`AuthRetryableFetchError` にならないため。アプリのラッパー（`supabaseFetch.ts`）が 429 を 503 に読み替えるので、今のコードでは一時障害になる。この前提は `frontend/src/lib/supabaseFetch.authjs.test.ts` が実際の auth-js で確かめている。
 
 ## 反例の読み方
 
@@ -114,7 +119,7 @@ cookie=fresh
   ServeClearSession cookie を消す              wrongLogout=TRUE
 ```
 
-### CurrentRateLimit（既知の穴 A）
+### Incident393（#393）
 
 TLC が出す最短の反例は、JWKS の取得の 429 による経路:
 
@@ -130,7 +135,7 @@ cookie=expired, refreshable=TRUE, auth=rateLimited
   ServeProtected  getClaims() の更新が 429、auth-js が cookie を消す   wrongLogout=TRUE
 ```
 
-### CurrentKeyRevoked（既知の穴 B）
+### CurrentKeyRevoked（既知の穴、#394）
 
 ```
 cookie=keyRevoked, refreshable=TRUE, auth=up
@@ -143,8 +148,9 @@ cookie=keyRevoked, refreshable=TRUE, auth=up
 
 | 穴 | 設定 | Issue |
 |----|------|-------|
-| A: トークンの更新に Supabase Auth が 429 を返すと、auth-js が拒否として扱って cookie を消す。期限切れでも更新できたはずのユーザーが、どのページでもログアウトされる | `CurrentRateLimit` | #393 |
-| B: 鍵の失効に遭った期限内のトークンは、middleware が更新を試さずに未認証と判定する。リフレッシュトークンが有効でもログインし直しになる | `CurrentKeyRevoked` | #394 |
+| 鍵の失効に遭った期限内のトークンは、middleware が更新を試さずに未認証と判定する。リフレッシュトークンが有効でもログインし直しになる | `CurrentKeyRevoked` | #394 |
+
+Supabase Auth の 429 で cookie が消える穴（#393）は、`supabaseFetch.ts` の読み替えで塞いだ。`Current` に 429 を含めて pass、読み替える前の挙動は `Incident393` が反例を出す。
 
 ## `NoClearCurrentRoute` の結果
 
