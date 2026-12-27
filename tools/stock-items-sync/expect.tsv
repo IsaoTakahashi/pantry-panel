@@ -5,8 +5,13 @@
 # fetch already showed, with no refetch (SettledShowsLatest).
 Current	fail	SettledShowsLatest
 # CurrentNoOverwrite: the code today with applyLocal never undoing a newer write (the target of
-# #415's fix). Every other path holds.
-CurrentNoOverwrite	pass	TypeOK,SettledShowsLatest
+# #415's fix). Finding #435: while a toggle is pending, the optimistic override (#419 / #428) puts
+# the clicked value on another device's newer toggle of the item, and the toggle's applyLocal
+# does not refetch (SettledShowsLatest).
+CurrentNoOverwrite	fail	SettledShowsLatest
+# CurrentNoOverwriteNoMask: also the override never hiding a newer write (the target of the
+# #435 fix). Every other path holds.
+CurrentNoOverwriteNoMask	pass	TypeOK,SettledShowsLatest
 # Incident338: before #367 (Issue #338), no fetch sequence. An older response overwrites a newer one.
 Incident338	fail	SettledShowsLatest
 # Incident389: before #389, a failed toggle reverts without refetching. The revert hides a write
