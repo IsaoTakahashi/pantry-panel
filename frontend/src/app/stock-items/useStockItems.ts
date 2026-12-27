@@ -495,7 +495,9 @@ export function useStockItems(
   ): Promise<void> => {
     if (staleActiveRef.current) {
       const groupId = effectiveGroupId;
-      // 変更の途中でグループが切り替わったら書き換えない（applyLocal と同じ）。
+      // グループが切り替わると取得の effect が古い表示をやめるので、ふつうは
+      // applyLocal のグループの確認が扱う。これはその effect が流れるまでの短い
+      // 間の守り。
       if (!groupId || groupId !== effectiveGroupIdRef.current) return;
       setItems((prev) => withOptimisticWantToBuy(update(prev)));
       const fetchId = ++latestFetchRef.current;
@@ -503,7 +505,7 @@ export function useStockItems(
         applyFetched(
           fetchId,
           groupId,
-          await fetchStockItems(accessToken, groupId),
+          await fetchStockItems(accessTokenRef.current, groupId),
         );
       } catch (err) {
         await handleStaleRejection(err, groupId, fetchId);

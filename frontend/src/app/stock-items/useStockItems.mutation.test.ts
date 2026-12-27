@@ -59,6 +59,43 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
+// initialItems は effect の依存なので、描画ごとに作り直さない
+const staleInitial = [shoyu, sato];
+
+// vi.mock("@/lib/api") は HttpError の constructor も空にするので status を足す
+function forbidden() {
+  return Object.assign(new HttpError(403), { status: 403 });
+}
+
+// 古い一覧と印を出し、マウント時の取得 A を保留にしたまま描画する。
+function renderStaleWithMountPending() {
+  const mount = deferred<StockItem[]>();
+  vi.mocked(fetchStockItems).mockReturnValueOnce(mount.promise);
+  const onAccessDenied = vi.fn();
+  const renderedAt = Date.now() - 5 * 60_000;
+  const rendered = renderHook(() =>
+    useStockItems("test-token", "group-1", vi.fn(), true, staleInitial, {
+      renderedAt,
+      onAccessDenied,
+    }),
+  );
+  return { ...rendered, mount, onAccessDenied };
+}
+
+// 古い一覧の表示中の変更 API の応答（#397）。
+const satoWantedResponse = {
+  ...sato,
+  wantToBuy: true,
+  sortedAt: "2026-12-20T04:00:00Z",
+};
+const satoWithImage = { ...sato, imageUrl: "https://x/a.jpg" };
+const satoRenamed = { ...sato, name: "上白糖" };
+const mirin = item("new", "みりん", "2026-12-20T04:00:00Z");
+
+function byId(items: StockItem[], id: string) {
+  return items.find((i) => i.id === id);
+}
+
 // Realtime のコールバックは effectiveGroupId が変わると作り直されるので、
 // いつも最後に渡されたものを使う。
 function triggerRealtime() {
@@ -681,29 +718,6 @@ describe("古い一覧を表示中の変更は、全件を取り直して反映�
   });
 });
 
-// initialItems は effect の依存なので、描画ごとに作り直さない
-const staleInitial = [shoyu, sato];
-
-// vi.mock("@/lib/api") は HttpError の constructor も空にするので status を足す
-function forbidden() {
-  return Object.assign(new HttpError(403), { status: 403 });
-}
-
-// 古い一覧と印を出し、マウント時の取得 A を保留にしたまま描画する。
-function renderStaleWithMountPending() {
-  const mount = deferred<StockItem[]>();
-  vi.mocked(fetchStockItems).mockReturnValueOnce(mount.promise);
-  const onAccessDenied = vi.fn();
-  const renderedAt = Date.now() - 5 * 60_000;
-  const rendered = renderHook(() =>
-    useStockItems("test-token", "group-1", vi.fn(), true, staleInitial, {
-      renderedAt,
-      onAccessDenied,
-    }),
-  );
-  return { ...rendered, mount, onAccessDenied };
-}
-
 // Issue #396: 古い表示のマウント時の取得 A の保留中に、変更の後の全件取得や
 // 切り替え失敗後の取り直し B が反映されたら、後から届く A の 403 で一覧を消さない。
 describe("古い一覧を表示中の変更の後に反映した一覧は、マウント時の取得の拒否で消えない", () => {
@@ -770,27 +784,16 @@ type StaleMutationCase = {
   failureMessage: string | null;
 };
 
-const satoWanted = {
-  ...sato,
-  wantToBuy: true,
-  sortedAt: "2026-12-20T04:00:00Z",
-};
-const satoWithImage = { ...sato, imageUrl: "https://x/a.jpg" };
-const satoRenamed = { ...sato, name: "上白糖" };
-const mirin = item("new", "みりん", "2026-12-20T04:00:00Z");
-
-function byId(items: StockItem[], id: string) {
-  return items.find((i) => i.id === id);
-}
-
 const staleMutationCases: StaleMutationCase[] = [
   {
     name: "handleToggleWantToBuy",
-    succeed: () => vi.mocked(updateStockItem).mockResolvedValueOnce(satoWanted),
+    succeed: () =>
+      vi.mocked(updateStockItem).mockResolvedValueOnce(satoWantedResponse),
     fail: () =>
       vi.mocked(updateStockItem).mockRejectedValueOnce(new Error("HTTP 500")),
     run: (result) => result.current.handleToggleWantToBuy(sato),
-    expectReflected: (items) => expect(byId(items, "3")).toEqual(satoWanted),
+    expectReflected: (items) =>
+      expect(byId(items, "3")).toEqual(satoWantedResponse),
     failureMessage: "買いたいの切り替えに失敗しました",
   },
   {
@@ -973,6 +976,29 @@ describe("古い一覧を表示中の変更 API の成功は、全件の取り�
     });
     expect(result.current.items).toEqual(latest);
     expect(result.current.staleAgeMs).toBeNull();
+  });
+
+  // 受け入れたずれ（design の Risks）: 変更より前に始めたマウント時の取得 A は、
+  // 変更の後に届いても今までどおり反映し、印を消す。取り直しが圏外で失敗して
+  // いれば、次の取得まで変更は画面から消える。
+  it("作成の後の取り直しが圏外で失敗し、その後に変更前の状態を読んだマウント時の取得が届くと、その一覧を反映して印を消す", async () => {
+    const { result, mount } = renderStaleWithMountPending();
+    await waitFor(() => expect(result.current.staleAgeMs).not.toBeNull());
+    vi.mocked(createStockItem).mockResolvedValueOnce(mirin);
+    vi.mocked(fetchStockItems).mockRejectedValueOnce(new Error("圏外"));
+
+    await act(async () => {
+      await result.current.handleCreate("みりん", "調味料", false, null, null);
+    });
+    expect(byId(result.current.items, "new")).toEqual(mirin);
+
+    const beforeMutation = [shoyu, miso, sato];
+    await act(async () => {
+      mount.resolve(beforeMutation);
+    });
+    expect(result.current.items).toEqual(beforeMutation);
+    expect(result.current.staleAgeMs).toBeNull();
+    expect(result.current.mutationError).toBeNull();
   });
 
   // S-8
@@ -1457,9 +1483,6 @@ describe("買いたいの切り替えの保留中に取り直した一覧は、�
   const misoWanted = { ...miso, wantToBuy: true };
   const baseList = [shoyu, misoWanted, sato];
   const FIVE_MINUTES = 5 * 60_000;
-  // initialItems は effect の依存なので、描画ごとに作り直さない
-  const staleInitial = [shoyu, sato];
-
   function renderStale() {
     const mount = deferred<StockItem[]>();
     vi.mocked(fetchStockItems).mockReturnValueOnce(mount.promise);
@@ -1811,10 +1834,6 @@ describe("買いたいの切り替えの保留中に取り直した一覧は、�
 });
 
 describe("買いたいの切り替えの保留中に同じ商品の編集・画像の変更が成功しても、wantToBuy は押した後の値を保つ", () => {
-  function byId(items: StockItem[], id: string) {
-    return items.find((i) => i.id === id);
-  }
-
   // S-1
   it.each([
     {
