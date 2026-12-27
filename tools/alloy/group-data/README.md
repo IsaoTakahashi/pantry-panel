@@ -129,9 +129,9 @@ mise exec java -- java -jar ~/.cache/pantry-panel-alloy/alloy-6.2.0.jar exec -f 
 
 段階の数: `Current` はグループの作成 1、招待の作成 2、受け入れ 3、取り消し 1、削除 3、在庫の追加 2。`Target` は 1、2、4、2、3、2。
 
-権限と RLS の性質（`AccessControl`）は、コミット済みの行だけで決まる。初期状態は `Integrity` を満たす任意の行で、到達できる状態はどれも `Integrity` を満たす（`Integrity_*` で検査）ので、初期状態だけを検査すれば到達できるすべての状態を覆う。`TwoGroupsOneMember_tgt` が、その初期状態に 2 つのグループの在庫と招待があり、片方だけのメンバーがいる場合を含むことを確かめる。
+権限と RLS の性質（`AccessControl`）は、コミット済みの行だけで決まる。初期状態は `Integrity` を満たす任意の行で、到達できる状態はどれも `Integrity` を満たす（`Integrity_*` で検査）ので、初期状態だけを検査すれば到達できるすべての状態を覆う。`fact Migrations` が権限と RLS の表（`Acl`）を固定するので、`AccessControl_*` は実際には `Acl` の表と行の関係についての静的な検査になる。この検査に意味があることは、表を変える変異 M11〜M13 で反例が出ることで確かめている。`TwoGroupsOneMember_tgt` が、その初期状態に 2 つのグループの在庫と招待があり、片方だけのメンバーがいる場合を含むことを確かめる。
 
-時間は Apple M シリーズの手元で SAT4J（`check.sh` の既定）を使ったもの。`check.sh` 全体で `Current` が約 30 秒、`Target` が 140〜180 秒（合わせて約 3 分）。GitHub Actions の runner ではこれより遅くなりうるので、job の `timeout-minutes` は 15 にした。
+時間は Apple M シリーズの手元で SAT4J（`check.sh` の既定）を使ったもの。`check.sh` 全体（モデルごとに 1 つの JVM で全コマンドを続けて実行）で `Current` が約 30 秒（2026-12-27 に 26 秒）、`Target` が 140〜180 秒（同 137 秒）、合わせて約 3 分。下の表の時間は 1 つのコマンドだけを `-c` で実行したときのもので、JVM の起動と翻訳を毎回含むので、足すと `check.sh` 全体の時間より長い（`Current` で約 40 秒）。GitHub Actions の runner ではこれより遅くなりうるので、job の `timeout-minutes` は 15 にした。
 
 ### `Current.als`
 
@@ -244,7 +244,8 @@ mise exec java -- java -jar ~/.cache/pantry-panel-alloy/alloy-6.2.0.jar exec -f 
 - **自動コミットの文は 1 歩**: `INSERT INTO stock_items` や `INSERT INTO invitations` は、外部キーの確認でグループの行に KEY SHARE を取り、コミットまで持つ。グループの行を削除する文は、それが来る前に終わっているか、KEY SHARE が放されるまで待つ。したがって文全体を、削除の前か、削除のコミットのあと（外部キーの違反）か、の 1 歩にまとめてよい
 - **コミットまで見えない書き込み**: `createGroup` は 1 つのトランザクションでコミットまで他から見えないので 1 歩。受け入れの `INSERT` は `PendingMember` に置き、コミットで `members` に入れる。削除の `DELETE FROM stock_items` は `doomed` に置き、コミットで消す（他のトランザクションからはコミットまで見える）
 - **行ロック**: グループの行の FOR UPDATE（`DELETE`、`SELECT ... FOR UPDATE`）と KEY SHARE（外部キーの確認、`SELECT ... FOR KEY SHARE`）は衝突し、KEY SHARE どうしは衝突しない。招待の行は FOR UPDATE、`UPDATE`、`DELETE`（cascade）がどれも衝突する。在庫の行は、削除中の行と同じ名前の追加が一意の索引の確認で待つ（`sameNameDoomers`）
-- **cascade と NO ACTION は文の終わり**: `DELETE FROM groups` の文の終わりに、`group_members`、`invitations` の cascade と `stock_items` の NO ACTION の確認が動く（順序は結果を変えない。どの順でも、確認はその時点のコミット済みの在庫を見て、cascade は他が持つ招待の行ロックを待つ）。`group_members` の行は、他のトランザクションが新しく入れた行なら KEY SHARE で先に待つので、cascade で待つのは招待の行だけ。`deleteGroupRow`（グループの行を取る）と `deleteFinish`（cascade、確認、コミット）の 2 歩に分けたのは、そのあいだで受け入れがデッドロックしうるから
+- **cascade と NO ACTION は文の終わり**: `DELETE FROM groups` の文の終わりに、`group_members`、`invitations` の cascade と `stock_items` の NO ACTION の確認が動く。Postgres は同じ文の RI トリガーを名前の順（`RI_ConstraintTrigger_a_<OID>` なので、ふつうは外部キーを作った順）に動かすので、005 で先に作った `group_members` の cascade が `invitations` の cascade より先に動く。この順序は、既にメンバーの人の受け入れのデッドロック（不具合 1 の後半）では結果を変える。`group_members` の cascade が先に行を消しかけるので、受け入れの `ON CONFLICT` の確認がそれを待ち、そのあと削除が招待の行ロックで止まって輪ができる。逆の順なら、削除は招待の行ロックで先に止まり、受け入れは待たずにコミットする（モデルの「他のトランザクションがグループの行を持てば待つ」は今の順序を前提にしている）。それ以外では順序は結果を変えない（確認はその時点のコミット済みの在庫を見て、cascade は他が持つ招待の行ロックを待つ）。`group_members` の行は、他のトランザクションが新しく入れた行なら KEY SHARE で先に待つので、cascade で待つのは招待の行だけ。`deleteGroupRow`（グループの行を取る）と `deleteFinish`（cascade、確認、コミット）の 2 歩に分けたのは、そのあいだで受け入れがデッドロックしうるから
+- **cascade の行ロックはまとめて待つ**: `deleteGroupCommit` は、グループの招待すべての行ロックを 1 歩でまとめて待つ。実際の cascade は招待の行を 1 つずつ消すので、`Current` で 2 つの招待を別々の受け入れが持つと、実際にはまだ輪ができていない時点で、モデルでは待ちの輪（デッドロック）ができることがある。これは実際より多くの振る舞いを含む過大近似なので、反例が出ないこと（`expect 0`）の検査は損なわない。`expect 1` の反例は招待 1 つで Postgres 17 で再現した（[今のコードの反例](#今のコードの反例)）。`Target` では受け入れがグループの行を先に取るので、削除が招待の行ロックを待つ場面は来ず、この近似は効かない（変異 M15）
 - **受け入れの `INSERT` が待つ条件**（`Current`）: 新しい行なら外部キーの確認の KEY SHARE がグループの行を待つ。既にメンバーの行なら KEY SHARE は取らないが、削除がグループの行を持っているときはその cascade が行を消しかけているので、`ON CONFLICT` の確認が待つ。どちらも「他のトランザクションがグループの行を持てば待つ」にまとめた（Postgres 17 で両方とも確かめた）。同じ `(group_id, user_id)` を入れかけている受け入れがいれば、それも待つ（`samePkOthers`）
 - **デッドロックの検出**: 待ちの輪ができたら、輪の中の 1 つを 40P01 で止める（`deadlockAbort`）。どれが止まるかは決めない
 - **確認と最初の文をまとめた段階**: グループの削除は、owner の確認（`RequireGroup` の読み取り）と最初の文を 1 歩にした。あいだに入って結果を変えられるのは同じグループの別の削除だけで、そのときの応答が 404（実際）か 403（モデル）かが変わるだけで、どちらも 500 ではなくデータも変えない。在庫の追加と招待の作成は、確認と `INSERT` のあいだに削除が入ると 500 になる（不具合 3、4）ので分けた。`Target` の取り消しも、確認と `UPDATE` を分けた
