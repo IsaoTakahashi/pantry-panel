@@ -13,7 +13,7 @@
 
 ## 3. 仕上げ
 
-- [ ] 3.1 コードレビューのサブエージェントで差分を見る
-- [ ] 3.2 `Current` で反例が出たら修正用の Issue を作る
-- [ ] 3.3 PR を作り、formal の CI が通ることを確かめる
-- [ ] 3.4 `openspec validate` を通し、ブランチ上で archive する
+- [x] 3.1 コードレビューのサブエージェントで差分を見る
+- [x] 3.2 `Current` で反例が出たら修正用の Issue を作る
+- [x] 3.3 PR を作り、formal の CI が通ることを確かめる
+- [x] 3.4 `openspec validate` を通し、ブランチ上で archive する
