@@ -128,8 +128,9 @@ for file in "${models[@]}"; do
     die "$model: Alloy ran $ran command(s) but receipt.json lists $listed; give every command its own name"
   [ "$listed" -gt 0 ] || die "$model: the model has no commands"
   # The commands the model declares, to catch a run that stopped part way.
+  # The listing pads the index: "9 . Check ...", "10. Check ...".
   declared=$("$MISE" exec -C "$REPO" java -- java --enable-native-access=ALL-UNNAMED -jar "$JAR" \
-    commands "$file" 2>/dev/null | grep -cE '^[0-9]+ \. (Check|Run) ' || true)
+    commands "$file" 2>/dev/null | grep -cE '^[0-9]+ *\. (Check|Run) ' || true)
   diffs=0
   while read -r cmd type got expects; do
     case "$expects" in
