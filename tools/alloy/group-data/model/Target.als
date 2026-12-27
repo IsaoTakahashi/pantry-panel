@@ -5,10 +5,12 @@ open lib/groupdata
 ---------------------------------------------------------------------------
 -- AcceptInvitation: BEGIN; read the invitation's group_id; SELECT ... FROM
 -- groups ... FOR KEY SHARE; SELECT ... FROM invitations ... FOR UPDATE;
--- expiry, revoked and limit checks; INSERT INTO group_members ... ON
--- CONFLICT DO NOTHING; count the use only when a row was inserted; COMMIT.
--- Taking the group row before the invitation row keeps the lock order of
--- DeleteGroup (group row, then the cascade to invitations).
+-- SELECT the user's group_members row: already a member, COMMIT with
+-- success and change nothing (whether or not the link is still valid);
+-- otherwise expiry, revoked and limit checks; INSERT INTO group_members ...
+-- ON CONFLICT DO NOTHING; count the use only when a row was inserted;
+-- COMMIT. Taking the group row before the invitation row keeps the lock
+-- order of DeleteGroup (group row, then the cascade to invitations).
 ---------------------------------------------------------------------------
 
 -- S0: the group row, KEY SHARE. No invitation: 404. DeleteGroup holding the
@@ -28,12 +30,16 @@ pred acceptLockGroup[r: AcceptReq] {
 }
 
 -- S1: SELECT ... FOR UPDATE on the invitation, then the checks under that
--- lock: expired or revoked 410, limit reached 409 (ROLLBACK).
+-- lock. The membership check reads committed rows and comes first: a user
+-- who is already a member gets success and nothing changes, even when the
+-- link has expired, was revoked or is full. Otherwise expired or revoked
+-- 410, limit reached 409 (ROLLBACK).
 pred acceptLockInv[r: AcceptReq] {
   r.pc = S1
   let i = r.acc {
     no invLockOthers[r, i]
     i not in LiveInv implies fail[r, E404]
+    else r.by in i.invGroup.members implies (finish[r, OK] and keepData and keepOthers[r])
     else i in Expired + Revoked implies fail[r, E410]
     else i.uses >= i.limit implies fail[r, E409]
     else {
@@ -46,7 +52,13 @@ pred acceptLockInv[r: AcceptReq] {
 }
 
 -- S2: INSERT INTO group_members ... ON CONFLICT DO NOTHING. The request
--- already holds KEY SHARE on the group row.
+-- already holds KEY SHARE on the group row. The user was not a member at S1,
+-- but the same user's accept of another invitation of the group may have
+-- inserted the row since: the INSERT waits for that transaction
+-- (samePkOthers), and once the row is committed it inserts nothing, so S3
+-- commits with success and counts no use, as for a user who was already a
+-- member at S1. (An accept of the same invitation cannot get here: it waits
+-- at S1 for the invitation row, and then is a member.)
 pred acceptInsert[r: AcceptReq] {
   r.pc = S2
   let g = r.acc.invGroup {
@@ -227,6 +239,10 @@ check LimitRespected_tgt { LimitRespected } for 0 but 4 Int, 4 User, 1 Group, 2 
   exactly 2 AcceptReq, 1..11 steps expect 0
 check UsesCountNewMembers_tgt { UsesCountNewMembers } for 0 but 4 Int, 4 User, 1 Group, 2 Inv,
   exactly 2 AcceptReq, 1..11 steps expect 0
+-- A member's accept races a revoke and another accept; the initial state may
+-- have the invitation expired or full. 2 + 4 + 4 + 2.
+check MemberAcceptNoop_tgt { MemberAcceptNoop } for 0 but 4 Int, 4 User, 1 Group, 2 Inv,
+  exactly 1 RevokeReq, exactly 2 AcceptReq, 1..13 steps expect 0
 -- 2 + 4 + 4 + 2.
 check RevokeStopsJoins_tgt { RevokeStopsJoins } for 0 but 4 Int, 3 User, 1 Group, 2 Inv,
   exactly 1 RevokeReq, exactly 2 AcceptReq, 1..13 steps expect 0
@@ -267,6 +283,24 @@ run MemberAcceptKeepsSlot_tgt {
     eventually (a.resp = OK and eventually (b.resp = OK and b.by in b.acc.joined))
   }
 } for 0 but 4 Int, 3 User, 1 Group, 2 Inv, exactly 2 AcceptReq, 1..11 steps expect 1
+-- A member who did not join with it accepts a full invitation: success, and
+-- the invitation stays full. 4 + 2.
+run MemberAcceptsFullLink_tgt {
+  some a: AcceptReq {
+    a.acc in LiveInv and a.acc.uses = a.acc.limit
+    a.by in a.acc.invGroup.members - a.acc.joined
+    eventually (a.resp = OK and a.acc.uses = a.acc.limit)
+  }
+} for 0 but 4 Int, 3 User, 1 Group, 2 Inv, exactly 1 AcceptReq, 1..7 steps expect 1
+-- A member accepts an unexpired invitation after its revoke commits: success.
+-- 2 + 4 + 2.
+run MemberAcceptsRevokedLink_tgt {
+  some r: RevokeReq, a: AcceptReq {
+    r.rev = a.acc and always a.acc not in Expired
+    a.by in a.acc.invGroup.members
+    eventually (r.resp = OK and eventually a.resp = OK)
+  }
+} for 0 but 4 Int, 3 User, 1 Group, 2 Inv, exactly 1 RevokeReq, exactly 1 AcceptReq, 1..9 steps expect 1
 -- A limit-2 invitation admits two new members.
 run LimitTwoAdmitsTwo_tgt {
   some disj a, b: AcceptReq {

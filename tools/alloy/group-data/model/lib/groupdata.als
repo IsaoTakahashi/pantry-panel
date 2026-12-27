@@ -444,6 +444,17 @@ pred LimitRespected { always all i: LiveInv | #i.joined <= i.limit }
 -- already a member does not use the invitation up.
 pred UsesCountNewMembers { always all i: LiveInv | i.uses = #i.joined }
 
+-- A user who is already a member of the invitation's group when the accept
+-- request ends gets success, and the request changes neither the members nor
+-- the invitation's use_count and joins, even when the link has expired, was
+-- revoked or is full. (An accept of an invitation that does not exist is
+-- 404 for anyone; a deleted group has no members.)
+pred MemberAcceptNoop {
+  all r: AcceptReq | always (
+    (r.pc != Done and after r.pc = Done and r.acc in LiveInv and r.by in r.acc.invGroup.members) implies
+      (after r.resp = OK and members' = members and r.acc.uses' = r.acc.uses and r.acc.joined' = r.acc.joined))
+}
+
 -- After a revoke request that was not refused (403) has finished, nobody
 -- joins with that invitation.
 pred RevokeStopsJoins {
