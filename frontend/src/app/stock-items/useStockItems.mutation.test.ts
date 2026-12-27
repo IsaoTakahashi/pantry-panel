@@ -1515,6 +1515,16 @@ describe("買いたいの切り替えの保留中に取り直した一覧は、�
         { ...sato, name: "上白糖", wantToBuy: true },
       ],
       updated: { ...sato, wantToBuy: true, sortedAt: "2026-12-20T05:00:00Z" },
+      confirmed: [
+        {
+          ...sato,
+          name: "上白糖",
+          wantToBuy: true,
+          sortedAt: "2026-12-20T05:00:00Z",
+        },
+        { ...shoyu, name: "濃口醤油" },
+        misoWanted,
+      ],
     },
     {
       name: "(b) 味噌 true → false。味噌のカテゴリと醤油の名前が変わった一覧",
@@ -1530,6 +1540,11 @@ describe("買いたいの切り替えの保留中に取り直した一覧は、�
         sato,
       ],
       updated: { ...misoWanted, wantToBuy: false },
+      confirmed: [
+        { ...shoyu, name: "濃口醤油" },
+        { ...misoWanted, category: "乾物", wantToBuy: false },
+        sato,
+      ],
     },
     {
       name: "(c) 砂糖 false → true。取り直した一覧の砂糖はすでに true",
@@ -1553,38 +1568,52 @@ describe("買いたいの切り替えの保留中に取り直した一覧は、�
         misoWanted,
       ],
       updated: { ...sato, wantToBuy: true, sortedAt: "2026-12-20T05:00:00Z" },
+      // 06:00 の書き込みは PATCH（05:00）より後にコミットされている
+      confirmed: [
+        { ...shoyu, name: "濃口醤油" },
+        {
+          ...sato,
+          wantToBuy: true,
+          sortedAt: "2026-12-20T06:00:00Z",
+        },
+        misoWanted,
+      ],
     },
-  ])("S-1 $name", async ({ target, refetched, expected, updated }) => {
-    const { result } = await renderLoaded(baseList);
-    const pending = deferred<StockItem>();
-    vi.mocked(updateStockItem).mockReturnValue(pending.promise);
+  ])(
+    "S-1 $name",
+    async ({ target, refetched, expected, updated, confirmed }) => {
+      const { result } = await renderLoaded(baseList);
+      const pending = deferred<StockItem>();
+      vi.mocked(updateStockItem).mockReturnValue(pending.promise);
 
-    let togglePromise: Promise<void> | undefined;
-    act(() => {
-      togglePromise = result.current.handleToggleWantToBuy(target);
-    });
+      let togglePromise: Promise<void> | undefined;
+      act(() => {
+        togglePromise = result.current.handleToggleWantToBuy(target);
+      });
 
-    vi.mocked(fetchStockItems).mockResolvedValue(refetched);
-    await act(async () => {
-      triggerRealtime();
-    });
-    await waitFor(() =>
-      expect(result.current.items.find((i) => i.id === "1")?.name).toBe(
-        "濃口醤油",
-      ),
-    );
+      vi.mocked(fetchStockItems).mockResolvedValue(refetched);
+      await act(async () => {
+        triggerRealtime();
+      });
+      await waitFor(() =>
+        expect(result.current.items.find((i) => i.id === "1")?.name).toBe(
+          "濃口醤油",
+        ),
+      );
 
-    expect(result.current.items).toEqual(expected);
-    expect(result.current.pendingToggleIds.has(target.id)).toBe(true);
+      expect(result.current.items).toEqual(expected);
+      expect(result.current.pendingToggleIds.has(target.id)).toBe(true);
 
-    await act(async () => {
-      pending.resolve(updated);
-      await togglePromise;
-    });
-    expect(result.current.items.find((i) => i.id === target.id)).toEqual(
-      updated,
-    );
-  });
+      // 保留中に取得が反映されたので、PATCH の成功のあとに取り直す（#415）。
+      // 取り直しは PATCH のコミット後のサーバーの値を返す。
+      vi.mocked(fetchStockItems).mockResolvedValue(confirmed);
+      await act(async () => {
+        pending.resolve(updated);
+        await togglePromise;
+      });
+      await waitFor(() => expect(result.current.items).toEqual(confirmed));
+    },
+  );
 
   // S-2
   it.each([{ outcome: "(a) PATCH が成功" }, { outcome: "(b) PATCH が失敗" }])(
@@ -1941,4 +1970,564 @@ describe("買いたいの切り替えの保留中に同じ商品の編集・画�
     expect(byId(result.current.items, "1")).toEqual(renamed);
     expect(byId(result.current.items, "3")?.wantToBuy).toBe(true);
   });
+});
+
+// Issue #415: 変更の応答を待つ間に取得が反映されていたら、応答で書き換えたあとに
+// 一覧を取り直す（design D1）。応答の行は自分の書き込みの時点の行で、その取得が
+// 運んだより新しい書き込みを消しうるため。自分の変更の反映は数えない（D2）。
+describe("応答を待つ間に取得が反映されていたら、応答で書き換えたあとに取り直す", () => {
+  type Hook = ReturnType<typeof useStockItems>;
+  type OverlapCase = {
+    name: string;
+    // 変更 API を保留にし、応答を返す関数を返す
+    hold: () => () => void;
+    open?: (r: Hook) => void;
+    run: (r: Hook) => Promise<void>;
+    // 他の端末の変更を含む、通知の取得 F の一覧
+    fetched: StockItem[];
+    // 他の端末の変更と自分の変更の両方を含む、取り直し R の一覧
+    refetched: StockItem[];
+    // R が来ないときの、F の一覧に応答を反映した一覧
+    responded: StockItem[];
+    changedId: string;
+    changedName: string;
+  };
+
+  const satoRecategorized = { ...sato, category: "甘味料" };
+  const mirinRenamed = { ...mirin, name: "本みりん" };
+  const mirinImage = "https://x/m.jpg";
+  const mirinWithImage = { ...mirin, imageUrl: mirinImage };
+
+  function holdUpdate(response: StockItem) {
+    const d = deferred<StockItem>();
+    vi.mocked(updateStockItem).mockReturnValueOnce(d.promise);
+    return () => d.resolve(response);
+  }
+
+  function holdCreate() {
+    const d = deferred<StockItem>();
+    vi.mocked(createStockItem).mockReturnValueOnce(d.promise);
+    return () => d.resolve(mirin);
+  }
+
+  const saveCase: OverlapCase = {
+    name: "保存（砂糖）",
+    hold: () => holdUpdate(satoRecategorized),
+    open: (r) => r.handleOpenEdit(sato),
+    run: (r) => r.handleSave("砂糖", "甘味料"),
+    fetched: [shoyu, miso, satoRenamed],
+    refetched: [shoyu, miso, { ...satoRenamed, category: "甘味料" }],
+    responded: [shoyu, miso, satoRecategorized],
+    changedId: "3",
+    changedName: "上白糖",
+  };
+  const toggleCase: OverlapCase = {
+    name: "買いたいの切り替え（砂糖）",
+    hold: () => holdUpdate(satoWantedResponse),
+    run: (r) => r.handleToggleWantToBuy(sato),
+    fetched: [shoyu, miso, satoRenamed],
+    refetched: [{ ...satoWantedResponse, name: "上白糖" }, shoyu, miso],
+    responded: [satoWantedResponse, shoyu, miso],
+    changedId: "3",
+    changedName: "上白糖",
+  };
+  const overlapCases: OverlapCase[] = [
+    saveCase,
+    {
+      name: "画像の変更（砂糖）",
+      hold: () => holdUpdate(satoWithImage),
+      open: (r) => r.handleOpenImageEdit(sato),
+      run: (r) => r.handleImageSelect("https://x/a.jpg"),
+      fetched: [shoyu, miso, satoRenamed],
+      refetched: [shoyu, miso, { ...satoRenamed, imageUrl: "https://x/a.jpg" }],
+      responded: [shoyu, miso, satoWithImage],
+      changedId: "3",
+      changedName: "上白糖",
+    },
+    toggleCase,
+    {
+      name: "作成（みりん）",
+      hold: holdCreate,
+      run: (r) => r.handleCreate("みりん", "調味料", false, null, null),
+      fetched: [mirinRenamed, shoyu, miso, sato],
+      refetched: [mirinRenamed, shoyu, miso, sato],
+      responded: [mirin, shoyu, miso, sato],
+      changedId: "new",
+      changedName: "本みりん",
+    },
+    {
+      name: "画像ありの作成（みりん）",
+      hold: () => {
+        vi.mocked(updateStockItem).mockResolvedValueOnce(mirinWithImage);
+        return holdCreate();
+      },
+      run: (r) => r.handleCreate("みりん", "調味料", false, mirinImage, null),
+      fetched: [mirinRenamed, shoyu, miso, sato],
+      refetched: [{ ...mirinRenamed, imageUrl: mirinImage }, shoyu, miso, sato],
+      responded: [mirinWithImage, shoyu, miso, sato],
+      changedId: "new",
+      changedName: "本みりん",
+    },
+  ];
+
+  // 変更 API を保留にして送り、F を他の端末の変更を含む一覧で反映させる。
+  // R の結果は呼び出し側が F のあとに積む。
+  async function sendThenApplyFetch(
+    c: OverlapCase,
+    refetch: () => void,
+  ): Promise<{
+    result: { current: Hook };
+    respond: () => void;
+    handler: Promise<void> | undefined;
+  }> {
+    const { result } = await renderLoaded();
+    const respond = c.hold();
+    if (c.open) {
+      const open = c.open;
+      act(() => {
+        open(result.current);
+      });
+    }
+    let handler: Promise<void> | undefined;
+    act(() => {
+      handler = c.run(result.current);
+    });
+    vi.mocked(fetchStockItems).mockResolvedValueOnce(c.fetched);
+    refetch();
+    await act(async () => {
+      triggerRealtime();
+    });
+    await waitFor(() =>
+      expect(byId(result.current.items, c.changedId)?.name).toBe(c.changedName),
+    );
+    expect(fetchStockItems).toHaveBeenCalledTimes(2);
+    return { result, respond, handler };
+  }
+
+  // A-1
+  it.each(overlapCases)(
+    "A-1 $name: 応答を待つ間に F が反映されたら R を取り、R の一覧になる",
+    async (c) => {
+      const { result, respond, handler } = await sendThenApplyFetch(c, () =>
+        vi.mocked(fetchStockItems).mockResolvedValueOnce(c.refetched),
+      );
+
+      await act(async () => {
+        respond();
+        await handler;
+      });
+
+      await waitFor(() => expect(result.current.items).toEqual(c.refetched));
+      expect(fetchStockItems).toHaveBeenCalledTimes(3);
+      expect(fetchStockItems).toHaveBeenLastCalledWith("test-token", "group-1");
+      expect(result.current.mutationError).toBeNull();
+    },
+  );
+
+  // A-2
+  it("A-2 削除（味噌）: 応答を待つ間に F が反映されたら R を取り、R の一覧になる", async () => {
+    const { result } = await renderLoaded();
+    const d = deferred<void>();
+    vi.mocked(deleteStockItem).mockReturnValueOnce(d.promise);
+    act(() => {
+      result.current.handleDelete(miso);
+    });
+    let handler: Promise<void> | undefined;
+    act(() => {
+      handler = result.current.handleConfirmDelete();
+    });
+
+    const shoyuRenamed = { ...shoyu, name: "濃口醤油" };
+    const refetched = [shoyuRenamed, sato];
+    vi.mocked(fetchStockItems)
+      .mockResolvedValueOnce([shoyuRenamed, miso, sato])
+      .mockResolvedValueOnce(refetched);
+    await act(async () => {
+      triggerRealtime();
+    });
+    await waitFor(() =>
+      expect(byId(result.current.items, "1")?.name).toBe("濃口醤油"),
+    );
+
+    await act(async () => {
+      d.resolve();
+      await handler;
+    });
+
+    await waitFor(() => expect(result.current.items).toEqual(refetched));
+    expect(fetchStockItems).toHaveBeenCalledTimes(3);
+    expect(fetchStockItems).toHaveBeenLastCalledWith("test-token", "group-1");
+    expect(result.current.mutationError).toBeNull();
+  });
+
+  // A-3
+  it("A-3 古い一覧の表示中に保存を送り、応答までにマウント時の取得が反映されたら R を取る", async () => {
+    const { result, mount } = renderStaleWithMountPending();
+    await waitFor(() => expect(result.current.staleAgeMs).not.toBeNull());
+    const respond = holdUpdate(satoRecategorized);
+    act(() => {
+      result.current.handleOpenEdit(sato);
+    });
+    let handler: Promise<void> | undefined;
+    act(() => {
+      handler = result.current.handleSave("砂糖", "甘味料");
+    });
+
+    await act(async () => {
+      mount.resolve([shoyu, satoRenamed]);
+    });
+    expect(result.current.staleAgeMs).toBeNull();
+    expect(byId(result.current.items, "3")?.name).toBe("上白糖");
+
+    const refetched = [shoyu, { ...satoRenamed, category: "甘味料" }];
+    vi.mocked(fetchStockItems).mockResolvedValueOnce(refetched);
+    await act(async () => {
+      respond();
+      await handler;
+    });
+
+    await waitFor(() => expect(result.current.items).toEqual(refetched));
+    expect(fetchStockItems).toHaveBeenCalledTimes(2);
+    expect(fetchStockItems).toHaveBeenLastCalledWith("test-token", "group-1");
+    expect(result.current.staleAgeMs).toBeNull();
+  });
+
+  // B-1
+  it("B-1 作成の応答を待つ間に、他の端末が消したあとの一覧が反映されたら、作成した商品は戻らない", async () => {
+    const { result } = await renderLoaded();
+    const respond = holdCreate();
+    let handler: Promise<void> | undefined;
+    act(() => {
+      handler = result.current.handleCreate(
+        "みりん",
+        "調味料",
+        false,
+        null,
+        null,
+      );
+    });
+
+    // F も R も、作成のあとに他の端末が消したので、みりんを含まない
+    vi.mocked(fetchStockItems)
+      .mockResolvedValueOnce(serverList)
+      .mockResolvedValueOnce(serverList);
+    await act(async () => {
+      triggerRealtime();
+    });
+    expect(fetchStockItems).toHaveBeenCalledTimes(2);
+
+    await act(async () => {
+      respond();
+      await handler;
+    });
+
+    await waitFor(() => expect(result.current.items).toEqual(serverList));
+    expect(byId(result.current.items, "new")).toBeUndefined();
+    expect(fetchStockItems).toHaveBeenCalledTimes(3);
+  });
+
+  // D-1
+  it.each([
+    { order: "(a) 醤油と砂糖の切り替えを続けて押し、醤油、砂糖の順に成功" },
+    {
+      order:
+        "(b) 砂糖の切り替えの保留中に醤油の保存が成功し、そのあと砂糖の切り替えが成功",
+    },
+  ])(
+    "D-1 自分の変更どうしが重なっても、取得が反映されていなければ取り直さない $order",
+    async ({ order }) => {
+      const { result } = await renderLoaded();
+      const satoToggled = satoWantedResponse;
+      const satoToggle = deferred<StockItem>();
+      let shoyuResult: StockItem;
+
+      if (order.startsWith("(a)")) {
+        const shoyuToggle = deferred<StockItem>();
+        vi.mocked(updateStockItem)
+          .mockReturnValueOnce(shoyuToggle.promise)
+          .mockReturnValueOnce(satoToggle.promise);
+        let shoyuPromise: Promise<void> | undefined;
+        let satoPromise: Promise<void> | undefined;
+        act(() => {
+          shoyuPromise = result.current.handleToggleWantToBuy(shoyu);
+        });
+        act(() => {
+          satoPromise = result.current.handleToggleWantToBuy(sato);
+        });
+        shoyuResult = {
+          ...shoyu,
+          wantToBuy: true,
+          sortedAt: "2026-12-20T05:00:00Z",
+        };
+        await act(async () => {
+          shoyuToggle.resolve(shoyuResult);
+          await shoyuPromise;
+        });
+        await act(async () => {
+          satoToggle.resolve(satoToggled);
+          await satoPromise;
+        });
+      } else {
+        shoyuResult = { ...shoyu, name: "濃口醤油" };
+        vi.mocked(updateStockItem)
+          .mockReturnValueOnce(satoToggle.promise)
+          .mockResolvedValueOnce(shoyuResult);
+        let satoPromise: Promise<void> | undefined;
+        act(() => {
+          satoPromise = result.current.handleToggleWantToBuy(sato);
+        });
+        act(() => {
+          result.current.handleOpenEdit(shoyu);
+        });
+        await act(async () => {
+          await result.current.handleSave("濃口醤油", "調味料");
+        });
+        await act(async () => {
+          satoToggle.resolve(satoToggled);
+          await satoPromise;
+        });
+      }
+
+      expect(byId(result.current.items, "1")).toEqual(shoyuResult);
+      expect(byId(result.current.items, "3")).toEqual(satoToggled);
+      expect(fetchStockItems).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  // E-1
+  it("E-1 応答を待つ間に届いた取得が番号が古くて捨てられたなら、取り直さない", async () => {
+    const { result } = await renderLoaded();
+    const f1 = deferred<StockItem[]>();
+    vi.mocked(fetchStockItems).mockReturnValueOnce(f1.promise);
+    act(() => {
+      triggerRealtime();
+    });
+    const f2List = [{ ...shoyu, name: "濃口醤油" }, miso, sato];
+    vi.mocked(fetchStockItems).mockResolvedValueOnce(f2List);
+    await act(async () => {
+      triggerRealtime();
+    });
+    await waitFor(() => expect(result.current.items).toEqual(f2List));
+
+    const respond = holdUpdate(satoRecategorized);
+    act(() => {
+      result.current.handleOpenEdit(sato);
+    });
+    let handler: Promise<void> | undefined;
+    act(() => {
+      handler = result.current.handleSave("砂糖", "甘味料");
+    });
+
+    await act(async () => {
+      f1.resolve(serverList);
+    });
+    expect(result.current.items).toEqual(f2List);
+
+    await act(async () => {
+      respond();
+      await handler;
+    });
+    await act(async () => {});
+
+    expect(result.current.items).toEqual([
+      { ...shoyu, name: "濃口醤油" },
+      miso,
+      satoRecategorized,
+    ]);
+    expect(fetchStockItems).toHaveBeenCalledTimes(3);
+  });
+
+  // F-1
+  it("F-1 送る前に始めた F が、送ったあとに反映されたら R を取る", async () => {
+    const { result } = await renderLoaded();
+    const f = deferred<StockItem[]>();
+    vi.mocked(fetchStockItems).mockReturnValueOnce(f.promise);
+    act(() => {
+      triggerRealtime();
+    });
+
+    const respond = holdUpdate(satoRecategorized);
+    act(() => {
+      result.current.handleOpenEdit(sato);
+    });
+    let handler: Promise<void> | undefined;
+    act(() => {
+      handler = result.current.handleSave("砂糖", "甘味料");
+    });
+
+    await act(async () => {
+      f.resolve([shoyu, miso, satoRenamed]);
+    });
+    expect(byId(result.current.items, "3")?.name).toBe("上白糖");
+
+    const refetched = [shoyu, miso, { ...satoRenamed, category: "甘味料" }];
+    vi.mocked(fetchStockItems).mockResolvedValueOnce(refetched);
+    await act(async () => {
+      respond();
+      await handler;
+    });
+
+    await waitFor(() => expect(result.current.items).toEqual(refetched));
+    expect(fetchStockItems).toHaveBeenCalledTimes(3);
+  });
+
+  // F-2
+  it("F-2 送る前に反映し終えた F は数えず、取り直さない", async () => {
+    const { result } = await renderLoaded();
+    const fetched = [shoyu, miso, satoRenamed];
+    vi.mocked(fetchStockItems).mockResolvedValueOnce(fetched);
+    await act(async () => {
+      triggerRealtime();
+    });
+    await waitFor(() => expect(result.current.items).toEqual(fetched));
+
+    const renamedResponse = { ...satoRenamed, category: "甘味料" };
+    const respond = holdUpdate(renamedResponse);
+    act(() => {
+      result.current.handleOpenEdit(satoRenamed);
+    });
+    let handler: Promise<void> | undefined;
+    act(() => {
+      handler = result.current.handleSave("上白糖", "甘味料");
+    });
+    await act(async () => {
+      respond();
+      await handler;
+    });
+    await act(async () => {});
+
+    expect(result.current.items).toEqual([shoyu, miso, renamedResponse]);
+    expect(fetchStockItems).toHaveBeenCalledTimes(2);
+  });
+
+  // F-3
+  it("F-3 画像ありの作成で、画像の更新の応答を待つ間に F が反映されたら R を取る", async () => {
+    const { result } = await renderLoaded();
+    vi.mocked(createStockItem).mockResolvedValueOnce(mirin);
+    const respond = holdUpdate(mirinWithImage);
+    let handler: Promise<void> | undefined;
+    await act(async () => {
+      handler = result.current.handleCreate(
+        "みりん",
+        "調味料",
+        false,
+        mirinImage,
+        null,
+      );
+    });
+    expect(updateStockItem).toHaveBeenCalledTimes(1);
+
+    const shoyuRenamed = { ...shoyu, name: "濃口醤油" };
+    vi.mocked(fetchStockItems).mockResolvedValueOnce([
+      mirin,
+      shoyuRenamed,
+      miso,
+      sato,
+    ]);
+    await act(async () => {
+      triggerRealtime();
+    });
+    await waitFor(() =>
+      expect(byId(result.current.items, "1")?.name).toBe("濃口醤油"),
+    );
+
+    const refetched = [mirinWithImage, shoyuRenamed, miso, sato];
+    vi.mocked(fetchStockItems).mockResolvedValueOnce(refetched);
+    await act(async () => {
+      respond();
+      await handler;
+    });
+
+    await waitFor(() => expect(result.current.items).toEqual(refetched));
+    expect(fetchStockItems).toHaveBeenCalledTimes(3);
+  });
+
+  // G-2
+  it("G-2 F が反映され、応答の時点で別の取得も進行中でも、取り直しは 1 回だけ", async () => {
+    const { result } = await renderLoaded();
+    const respond = holdUpdate(satoRecategorized);
+    act(() => {
+      result.current.handleOpenEdit(sato);
+    });
+    let handler: Promise<void> | undefined;
+    act(() => {
+      handler = result.current.handleSave("砂糖", "甘味料");
+    });
+
+    vi.mocked(fetchStockItems).mockResolvedValueOnce([
+      shoyu,
+      miso,
+      satoRenamed,
+    ]);
+    await act(async () => {
+      triggerRealtime();
+    });
+    await waitFor(() =>
+      expect(byId(result.current.items, "3")?.name).toBe("上白糖"),
+    );
+
+    const f2 = deferred<StockItem[]>();
+    vi.mocked(fetchStockItems).mockReturnValueOnce(f2.promise);
+    act(() => {
+      triggerRealtime();
+    });
+    const refetched = [shoyu, miso, { ...satoRenamed, category: "甘味料" }];
+    vi.mocked(fetchStockItems).mockResolvedValueOnce(refetched);
+
+    await act(async () => {
+      respond();
+      await handler;
+    });
+    await waitFor(() => expect(result.current.items).toEqual(refetched));
+
+    await act(async () => {
+      f2.resolve([shoyu, miso, satoRenamed]);
+    });
+    expect(result.current.items).toEqual(refetched);
+    expect(fetchStockItems).toHaveBeenCalledTimes(4);
+  });
+
+  // H-1
+  it.each([saveCase, toggleCase])(
+    "H-1 $name: R が失敗しても、ハンドラは成功として終わり、応答を反映した一覧が残る",
+    async (c) => {
+      const { result, respond, handler } = await sendThenApplyFetch(c, () =>
+        vi.mocked(fetchStockItems).mockRejectedValueOnce(new Error("圏外")),
+      );
+
+      await act(async () => {
+        respond();
+        await handler;
+      });
+      await act(async () => {});
+
+      expect(fetchStockItems).toHaveBeenCalledTimes(3);
+      expect(result.current.items).toEqual(c.responded);
+      expect(result.current.mutationError).toBeNull();
+      expect(result.current.error).toBeNull();
+    },
+  );
+
+  // H-2
+  it.each([saveCase, toggleCase])(
+    "H-2 $name: R の完了を待たずにハンドラが終わり、R が届くと R の一覧になる",
+    async (c) => {
+      const r = deferred<StockItem[]>();
+      const { result, respond, handler } = await sendThenApplyFetch(c, () =>
+        vi.mocked(fetchStockItems).mockReturnValueOnce(r.promise),
+      );
+
+      await act(async () => {
+        respond();
+        await handler;
+      });
+      expect(fetchStockItems).toHaveBeenCalledTimes(3);
+      expect(result.current.pendingToggleIds.size).toBe(0);
+
+      await act(async () => {
+        r.resolve(c.refetched);
+      });
+      expect(result.current.items).toEqual(c.refetched);
+    },
+  );
 });
