@@ -6,13 +6,13 @@
 
 ## 2. 形式手法
 
-- [ ] 2.1 design D3 のとおり `tools/stock-items-sync` のモデルに `RefetchIfFetchApplied` を加え、`Current` を pass、`Incident415` を fail で置き、`CurrentNoOverwrite` は `RefetchIfFetchApplied = FALSE` で残す。expect.tsv・README・`stock-items-sync-model` の仕様を合わせ、`tools/tla/check.sh tools/stock-items-sync` と `tools/tla/test.sh` が通ることを確かめる
-- [ ] 2.2 `Current` を、上限を広げて VIEW 付きで手元で回し、pass することを確かめる（README に結果を書く）
+- [x] 2.1 design D3 のとおり `tools/stock-items-sync` のモデルに `RefetchIfFetchApplied` を加え、`Current` を pass、`Incident415` を fail で置き、`CurrentNoOverwrite` は `RefetchIfFetchApplied = FALSE` で残す。expect.tsv・README・`stock-items-sync-model` の仕様を合わせ、`tools/tla/check.sh tools/stock-items-sync` と `tools/tla/test.sh` が通ることを確かめる
+- [x] 2.2 `Current` を、上限を広げて VIEW 付きで手元で回し、pass することを確かめる（README に結果を書く）
 - [x] 2.3 `tools/tla/check.sh` を `auth-session`・`active-group` に流し、`useStockItems.ts` のずれがモデルに影響しないことを確かめてから `--rehash` する。`active-group` の README の行番号も合わせる。`stock-items-sync` の covered.tsv は #435 の対応待ちで記録し直さない
 
 ## 3. 検証
 
-- [ ] 3.1 取り直しの条件から「取得が反映された」を外す・数を自分の変更の反映でも増やす・数を捨てた取得でも増やす・`since` をハンドラの await の後で取る、をそれぞれ一時的に入れてテストが落ちることを確かめる（戻す）。モデルでは `Respond` で記録を TRUE にするのをやめると `Current` が fail することを確かめる。結果をこのファイルに表で残す
+- [x] 3.1 取り直しの条件から「取得が反映された」を外す・数を自分の変更の反映でも増やす・数を捨てた取得でも増やす・`since` をハンドラの await の後で取る、をそれぞれ一時的に入れてテストが落ちることを確かめる（戻す）。モデルでは `Respond` で記録を TRUE にするのをやめると `Current` が fail することを確かめる。結果をこのファイルに表で残す
 - [ ] 3.2 `npx biome check`・`npx tsc --noEmit`・`npm test` がローカルで通り、push 後に `gh pr checks --watch` で CI が通ることを確認する
 
 ## 3.1 の結果
@@ -26,3 +26,15 @@
 | 数を捨てた取得（グループが違う・番号が古い）でも増やす | E-1（1 件） |
 | `since` をハンドラの await の後（`applyMutation` を呼ぶ時点）で取る | 1 つ目の変異と同じ 17 件 |
 | 画像ありの作成で `since` を 2 つ目の await の前（作成の応答のあと）で取る | A-1 作成・A-1 画像ありの作成・B-1（3 件）。F-3 は落ちない（F が反映されるのは画像の更新を待つ間で、2 つ目の await の前に取っても数えられるため）。proposal の注で F-3 としていたこの変異は、A-1 の画像ありの作成が落とす |
+
+モデル（`tools/stock-items-sync` の `Current`、1 / 1 / 1、VIEW なし）の変異。モデルの写しを一時ディレクトリで変えて TLC で確かめ、リポジトリには残していない。
+
+| 変異 | `Current` の判定 |
+|------|------|
+| `Respond` で記録の `fa` を TRUE にしない | fail（`SettledShowsLatest`。`RefetchIfFetchApplied = FALSE` の `Incident415` と同じ意味になる） |
+| `Respond` で `mutPending` の `fa` だけ TRUE にしない | fail（`SettledShowsLatest`） |
+| `Respond` で `toggles` の `fa` だけ TRUE にしない | fail（`SettledShowsLatest`） |
+| 取り直しの条件から `pending` を外す（`RefetchIfFetchApplied /\ fa` だけ） | fail（`SettledShowsLatest`。#378 の取り直しは今も要る） |
+| 切り替えを `ToggleCommit` から数える（`ToggleCommit` で `fa` を FALSE に戻す） | pass（2,454,799 状態）。コミットより前に反映された取得はコミットより前に読んでいるので、切り替えの書き込みより後の書き込みを運ばない。コードはコミットの時刻を知れないので、送る前（`ToggleStart`）から数えている |
+| 捨てた取得でも `fa` を TRUE にする | pass（2,435,812 状態）。取り直しが増えるだけ |
+| `applyLocal` で任意に取り直す（`\/ r`、`r` は任意の真偽） | pass（2,868,130 状態）。取り直しを増やしても崩れない（README の「送信とコミットが 1 ステップ」の論証） |
