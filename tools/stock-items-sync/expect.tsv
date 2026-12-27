@@ -5,7 +5,7 @@
 # fetch already showed, with no refetch (SettledShowsLatest).
 Current	fail	SettledShowsLatest
 # CurrentNoOverwrite: the code today with applyLocal never undoing a newer write (the target of
-# #415's fix). Finding #435: while a toggle is pending, the optimistic override (#419 / #428) puts
+# #415's fix). Finding #435 (fix: #441): while a toggle is pending, the optimistic override (#419 / #428) puts
 # the clicked value on another device's newer toggle of the item, and the toggle's applyLocal
 # does not refetch (SettledShowsLatest).
 CurrentNoOverwrite	fail	SettledShowsLatest

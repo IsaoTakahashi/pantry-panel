@@ -2,7 +2,7 @@
 
 /stock-items の一覧（`useStockItems.ts` の `items`）が、取り直し・手元への反映・Realtime の通知・買いたいの切り替えがどの順序で交互に起きても、処理が落ち着いたら DB と一致するかを、TLA+ でモデル化したもの（Issue #412、openspec change `stock-items-sync-tla` の design.md D1〜D6）。旧モデル（#318）を今のコードに合わせて作り直し、共通の検査基盤 `tools/tla/check.sh` に移した。
 
-今のコード（`Current`）では反例が出る。自分の変更の応答を手元に反映すると、同じ商品へのより新しい書き込みが画面から消え、取り直しも起きない（#415、下の「反例」）。#415 の経路を除いた `CurrentNoOverwrite` でも反例が出る。買いたいの切り替えの保留中に他の端末が同じ商品をあとから切り替えると、楽観的な上書き（#419、#428）がその書き込みを隠し、取り直しも起きない（#435 の発見、下の「反例」）。両方を直したら `expect.tsv` の `Current` と `CurrentNoOverwrite` を pass に変える。両方の経路を除いた今のコードが成り立つことは `CurrentNoOverwriteNoMask` で確かめている。
+今のコード（`Current`）では反例が出る。自分の変更の応答を手元に反映すると、同じ商品へのより新しい書き込みが画面から消え、取り直しも起きない（#415、下の「反例」）。#415 の経路を除いた `CurrentNoOverwrite` でも反例が出る。買いたいの切り替えの保留中に他の端末が同じ商品をあとから切り替えると、楽観的な上書き（#419、#428）がその書き込みを隠し、取り直しも起きない（#435 の発見、#441 で直す。下の「反例」）。両方を直したら `expect.tsv` の `Current` と `CurrentNoOverwrite` を pass に変える。両方の経路を除いた今のコードが成り立つことは `CurrentNoOverwriteNoMask` で確かめている。
 
 ```sh
 tools/tla/check.sh tools/stock-items-sync            # 全設定を検査し、expect.tsv と照合する
@@ -27,14 +27,14 @@ tools/tla/check.sh --rehash tools/stock-items-sync   # 実装と照合し直し�
 | 設定 | `Guard` | `RefetchAfterToggleFailure` | `OverwriteNewer` | `OptimisticOverride` | `MaskNewer` | 他端末 / 変更 / 切り替え | 期待 |
 |------|------|------|------|------|------|------|------|
 | `Current` | shared | TRUE | TRUE | TRUE | TRUE | 1 / 1 / 1 | fail（`SettledShowsLatest`、既知の発見 #415） |
-| `CurrentNoOverwrite` | shared | TRUE | FALSE | TRUE | TRUE | 1 / 1 / 1 | fail（`SettledShowsLatest`、#435 の発見） |
+| `CurrentNoOverwrite` | shared | TRUE | FALSE | TRUE | TRUE | 1 / 1 / 1 | fail（`SettledShowsLatest`、#435 の発見、#441） |
 | `CurrentNoOverwriteNoMask` | shared | TRUE | FALSE | TRUE | FALSE | 1 / 1 / 1 | pass（`TypeOK`、`SettledShowsLatest`） |
 | `Incident338` | none | TRUE | FALSE | FALSE | FALSE | 1 / 0 / 0 | fail（`SettledShowsLatest`） |
 | `Incident389` | shared | FALSE | FALSE | FALSE | FALSE | 0 / 0 / 1 | fail（`SettledShowsLatest`） |
 | `PerPathGuard` | perPath | TRUE | FALSE | FALSE | FALSE | 1 / 0 / 1 | fail（`SettledShowsLatest`、採らなかった案） |
 
 - `Current`：今のコード。#415 と #435 の発見が直るまで fail を期待する（#415 だけを直しても `CurrentNoOverwrite` と同じ理由で破れる）
-- `CurrentNoOverwrite`：今のコードのうち、`applyLocal` が同じ商品のより新しい書き込みを消さないものとした設定（#415 の修正の目標）。楽観的な上書きが他の端末の新しい切り替えを隠すので fail する（#435 の発見）。直したら pass に変える。推奨する直し方（下の「#435 の直し方」）は切り替えの成功のあとに必ず取り直す形で、隠すこと自体は残る。`MaskNewer = FALSE` ではこの形を表せないので、取り直しをモデルに入れてから pass にする
+- `CurrentNoOverwrite`：今のコードのうち、`applyLocal` が同じ商品のより新しい書き込みを消さないものとした設定（#415 の修正の目標）。楽観的な上書きが他の端末の新しい切り替えを隠すので fail する（#435 の発見）。#441 で直したら pass に変える。推奨する直し方（下の「#435 の直し方」）は切り替えの成功のあとに必ず取り直す形で、隠すこと自体は残る。`MaskNewer = FALSE` ではこの形を表せないので、取り直しをモデルに入れてから pass にする
 - `CurrentNoOverwriteNoMask`：`CurrentNoOverwrite` のうち、上書きが切り替えの書き込みより後の書き込みを隠さないものとした設定。#415 と #435 の修正の目標で、他の経路（連番による破棄、`applyLocal` のあとの取り直し、切り替え失敗後の取り直し）が壊れていないことを守る。集合の上では上書きがここで働く場面は無く、#435 より前の `CurrentNoOverwrite` と同じ状態空間になる（上書きが働いていることは下の「pass が自明でないこと」で示す）
 - `Incident338`：#367 より前（Issue #338 の逆順の上書き）。取得の連番が無く、応答をすべて反映する。#367 より前には `applyLocal` も無い（変更のあとは取り直していた）ので、変更と切り替えは 0 にした
 - `Incident389`：#389 より前（#378 のあと）。切り替えが失敗したとき、書き戻すだけで取り直さない
@@ -124,7 +124,7 @@ w1 = 自分の保存（mut）, w2 = 他の端末の書き込み（同じ商品�
 
 自分の保存（画像の変更、切り替えの成功、作成も同じ）の応答が、同じ商品への他の端末の書き込みとその Realtime の取り直しより遅れて届くと、他の端末の変更が画面から消えたまま落ち着く。応答の中身はサーバーでのコミット時点の行なのに、`pending` はクライアントが取得を発行した順序しか見ないため、w1 のあとにサーバーが読んだ取得がすでに反映されていても取り直さない。作成の直後に他の端末がその商品を消した場合は、消えた商品が画面に戻る。削除は、消えた行に後から書き込めないので起きない。
 
-### CurrentNoOverwrite（#435 の発見）
+### CurrentNoOverwrite（#435 の発見、#441）
 
 `-workers 1`（幅優先で最短の反例）で TLC を直接動かしたときの出力:
 
@@ -144,7 +144,7 @@ w1 = 自分の切り替え, w2 = 他の端末の切り替え（同じ商品を�
 
 `applyLocal` が新しい書き込みを消さなくても（#415 を直しても）起きる。取得の反映と切り替えの `applyLocal` のどちらの上書きも、ひとつだけでこの結果になる（下の「pass が自明でないこと」）。#413 の design.md は「他の端末が保留中に同じ商品を逆に切り替えた場合、PATCH の結果（最後に書いた方の値）で落ち着く」としているが、他の端末の書き込みが PATCH のコミットより後のときは、最後に書いたのは他の端末なのに PATCH の結果で落ち着く。
 
-### #435 の直し方
+### #435 の直し方（#441）
 
 レビューで次の 3 案を比べた。
 
