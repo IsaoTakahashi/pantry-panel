@@ -1,5 +1,6 @@
 import { type CookieMethodsServer, createServerClient } from "@supabase/ssr";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { createSupabaseFetch } from "./supabaseFetch";
 
 // このファイルは意図的にモジュールレベルキャッシュを持たない
 // （frontend/src/lib/supabaseClient.ts のブラウザ用クライアントとは逆の設計）。
@@ -49,5 +50,10 @@ export function createSupabaseServerClient(
     console.warn("Supabase env vars not set, server auth disabled");
     return null;
   }
-  return createServerClient(url, key, { cookies });
+  // Supabase Auth の 429 でセッションを消さないよう、fetch を包んで渡す
+  // （Issue #393、supabaseFetch.ts）。
+  return createServerClient(url, key, {
+    cookies,
+    global: { fetch: createSupabaseFetch(url) },
+  });
 }

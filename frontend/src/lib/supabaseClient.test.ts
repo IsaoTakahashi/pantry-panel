@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // @supabase/ssr の createBrowserClient を mock
 vi.mock("@supabase/ssr", () => ({
@@ -33,6 +33,40 @@ describe("getSupabaseClient", () => {
     const { getSupabaseClient } = await import("./supabaseClient");
     expect(await getSupabaseClient()).toBeNull();
     expect(warnSpy).toHaveBeenCalledTimes(1);
+  });
+});
+
+// proposal の S-3（Issue #393）。createBrowserClient に渡された fetch が、
+// Supabase Auth の 429 を 503 に読み替えることを確かめる。
+describe("getSupabaseClient が渡す fetch", () => {
+  beforeEach(() => {
+    vi.resetModules();
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("Supabase Auth の 429 を 503 に読み替える", async () => {
+    process.env.NEXT_PUBLIC_SUPABASE_URL = "https://example.supabase.co";
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = "anon-key";
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("{}", { status: 429 })),
+    );
+    const { createBrowserClient } = await import("@supabase/ssr");
+    const { getSupabaseClient } = await import("./supabaseClient");
+    await getSupabaseClient();
+
+    const options = vi.mocked(createBrowserClient).mock.calls.at(-1)?.[2];
+    const passedFetch = options?.global?.fetch;
+    if (!passedFetch) throw new Error("global.fetch が渡っていない");
+    const res = await passedFetch(
+      "https://example.supabase.co/auth/v1/token?grant_type=pkce",
+    );
+
+    expect(res.status).toBe(503);
   });
 });
 

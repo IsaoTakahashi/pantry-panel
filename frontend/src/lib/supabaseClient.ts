@@ -3,6 +3,7 @@ import {
   isAuthRetryableFetchError,
   type SupabaseClient,
 } from "@supabase/supabase-js";
+import { createSupabaseFetch } from "./supabaseFetch";
 
 function loadClient(): Promise<SupabaseClient | null> {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -11,8 +12,12 @@ function loadClient(): Promise<SupabaseClient | null> {
     console.warn("Supabase env vars not set, realtime disabled");
     return Promise.resolve(null);
   }
+  // Supabase Auth の 429 でセッションを消さないよう、fetch を包んで渡す
+  // （Issue #393、supabaseFetch.ts）。
   return import("@supabase/ssr").then(({ createBrowserClient }) =>
-    createBrowserClient(url, key),
+    createBrowserClient(url, key, {
+      global: { fetch: createSupabaseFetch(url) },
+    }),
   );
 }
 

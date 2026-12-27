@@ -8,7 +8,7 @@
 
 ## 2. クライアントへの組み込み
 
-- [ ] 2.1 `supabaseClient.ts` の `createBrowserClient` と `supabaseServerClient.ts` の `createServerClient` に `global: { fetch }` でラッパーを渡す。渡していることを単体テストで確かめ、既存の `supabaseClient`・`supabaseServerClient`・`middleware`・`sessionOutcome` のテストが通ることを確かめる
+- [x] 2.1 `supabaseClient.ts` の `createBrowserClient` と `supabaseServerClient.ts` の `createServerClient` に `global: { fetch }` でラッパーを渡す。渡していることを単体テストで確かめ、既存の `supabaseClient`・`supabaseServerClient`・`middleware`・`sessionOutcome` のテストが通ることを確かめる
 - [ ] 2.2 `createSupabaseServerClient` に省略可能な `AbortSignal` を足し、middleware の `getClaims()` を 5 秒で打ち切って判定不能にし、打ち切り時に中断する（design D5）。proposal の S-9 (b) のテストを先に書いて落ちることを確かめてから実装し、通ることを確かめる。`/auth/callback` は signal を渡さず挙動が変わらないことを既存のテストで確かめる
 - [ ] 2.3 proposal のシナリオのうち、middleware（期限切れのトークンの更新に 429、JWKS の取得に 429 → リダイレクトしない・cookie を消さない、本当の拒否は従来どおり）と `refreshAccessToken()`（429 → `offline`）のテストを書き、通ることを確かめる
 
