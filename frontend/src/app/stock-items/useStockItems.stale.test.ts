@@ -298,22 +298,28 @@ describe("古い一覧の表示中に取得の条件が変わったとき", () =
   });
 
   it("トークン更新中にグループが変わったら、更新後の取り直しの結果は前のグループのものとして捨てる", async () => {
+    // 新しいグループの取得は更新の後に届かせる。先に反映されると、更新後の
+    // 取り直し自体をしない（#396）。
+    const yFetch = deferred<StockItem[]>();
     const xRetry = deferred<StockItem[]>();
     const refresh = deferred<{ kind: "refreshed"; token: string }>();
     vi.mocked(fetchStockItems)
       .mockRejectedValueOnce(new HttpError(401))
-      .mockResolvedValueOnce(latestItems)
+      .mockReturnValueOnce(yFetch.promise)
       .mockReturnValueOnce(xRetry.promise);
     vi.mocked(refreshAccessToken).mockReturnValue(refresh.promise);
     const { result, rerender } = renderStale();
     await waitFor(() => expect(refreshAccessToken).toHaveBeenCalledTimes(1));
 
     rerender({ groupId: "group-y", token: "token-1" });
-    await waitFor(() => expect(result.current.items).toEqual(latestItems));
+    await waitFor(() => expect(fetchStockItems).toHaveBeenCalledTimes(2));
 
     await act(async () =>
       refresh.resolve({ kind: "refreshed", token: "token-2" }),
     );
+    expect(fetchStockItems).toHaveBeenCalledTimes(3);
+    await act(async () => yFetch.resolve(latestItems));
+    expect(result.current.items).toEqual(latestItems);
     await act(async () => xRetry.resolve(savedItems));
 
     expect(result.current.items).toEqual(latestItems);
