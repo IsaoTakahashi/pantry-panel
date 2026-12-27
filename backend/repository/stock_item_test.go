@@ -4,6 +4,7 @@ import (
 	"context"
 	"log"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -49,22 +50,39 @@ func TestMain(m *testing.M) {
 		log.Fatalf("failed to connect to test database: %v", err)
 	}
 
-	for _, migration := range []string{
+	// Supabase の環境を再現してからマイグレーションを流す。
+	// - anon / authenticated のロールを作り、Supabase と同じく public の新しいテーブルに
+	//   全権限が付くようにする（ALTER DEFAULT PRIVILEGES）。権限の取り消しを確かめるには、
+	//   この既定の権限が 013 より前に付いている必要がある。
+	// - auth.uid() は 007 / 010 のポリシーが参照するので、それより前に用意する。
+	//   ただし 005 は auth スキーマがあると auth.users への FK を張るので、005 のあとに作る。
+	for _, step := range []string{
+		supabaseRolesSQL,
 		"../db/migrations/001_create_stock_items.sql",
+		"../db/migrations/002_enable_realtime_stock_items.sql",
+		"../db/migrations/003_stock_items_rls.sql",
 		"../db/migrations/004_add_sorted_at_to_stock_items.sql",
 		"../db/migrations/005_add_groups.sql",
 		"../db/migrations/006_add_group_id_to_stock_items.sql",
+		supabaseAuthUIDSQL,
+		"../db/migrations/007_update_rls_policies.sql",
 		"../db/migrations/008_stock_items_group_id_not_null.sql",
 		"../db/migrations/009_add_source_url_to_stock_items.sql",
+		"../db/migrations/010_fix_group_members_rls_recursion.sql",
 		"../db/migrations/011_fix_stock_items_name_unique_scope.sql",
 		"../db/migrations/012_create_render_timings.sql",
+		"../db/migrations/013_restrict_api_role_table_access.sql",
 	} {
-		sqlBytes, err := os.ReadFile(migration)
-		if err != nil {
-			log.Fatal(err)
+		sql := step
+		if strings.HasSuffix(step, ".sql") {
+			sqlBytes, err := os.ReadFile(step)
+			if err != nil {
+				log.Fatal(err)
+			}
+			sql = string(sqlBytes)
 		}
-		if _, err = testPool.Exec(context.Background(), string(sqlBytes)); err != nil {
-			log.Fatalf("failed to apply migration %s: %v", migration, err)
+		if _, err = testPool.Exec(context.Background(), sql); err != nil {
+			log.Fatalf("failed to apply migration step %q: %v", step, err)
 		}
 	}
 
