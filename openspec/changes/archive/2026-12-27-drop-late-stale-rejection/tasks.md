@@ -10,7 +10,7 @@
 ## 3. 検証
 
 - [x] 3.1 入口・更新後・取り直しの失敗後の判定と、取り直しの失敗を元の番号で比べることを、それぞれ一時的に外して、それぞれテストが落ちることを確かめる（戻す）。結果をこのファイルに表で残す
-- [ ] 3.2 `npx biome check`・`npx tsc --noEmit`・`npm test` がローカルで通り、push 後に `gh pr checks --watch` で CI が通ることを確認する
+- [x] 3.2 `npx biome check`・`npx tsc --noEmit`・`npm test` がローカルで通り、push 後に `gh pr checks --watch` で CI が通ることを確認する
 
 ## 3.1 の結果（実装を一時的に壊して確かめた。すべて戻した）
 
