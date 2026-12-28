@@ -11,6 +11,7 @@
 - 応答時点で進行中の取得があれば取り直す、という今の判定はそのまま残す
 - 古い一覧の表示中の変更（#397）は今までどおり常に取り直すので変えない
 - TLA+ モデルに同じ判定を加え、`Current` を pass に変える。今の挙動は `Incident415` として fail を期待して残す
+- 同じ取り直しで Issue #441（#435 の発見）も直る。買いたいの切り替えの保留中に、他の端末が同じ商品をあとから戻した一覧が反映されると、楽観的な上書き（#419、#428）がその値を隠す。隠す取得は切り替えの応答を待つ間に反映されているので、切り替えの成功のあとに取り直し、その反映は上書きが外れたあとになる。#441 の推奨（成功のたびに取り直す）は入れない（design D4）
 
 ## Capabilities
 
@@ -21,14 +22,15 @@
 ### Modified Capabilities
 
 - `stock-items-client-hook`: 「変更の成功は応答で一覧に反映し、取得との順序を守る」に、応答を待つ間に取得が反映されていたら取り直すことを加える
-- `stock-items-sync-model`: `Current` を pass に変え、今までの挙動を `Incident415`（fail）として加える。`CurrentNoOverwrite` は #415 の取り直しを外した設定として残す
+- `stock-items-sync-model`: `Current` を pass に変え、今までの挙動を `Incident415`（fail）として加える。`CurrentNoOverwrite`（fail）と `CurrentNoOverwriteNoMask`（pass）は #415 の取り直しを外した設定として、#442 の期待のまま残す
 
 ## Impact
 
 - `frontend/src/app/stock-items/useStockItems.ts`（`applyFetched`、`applyLocal`、`applyMutation`、5 つの変更ハンドラ）とテスト
 - `tools/stock-items-sync/`（モデル、cfg、expect.tsv、README）と `.github/workflows/formal.yml` の対象（cfg の名前を変えるなら）
-- TLA+ の `covered.tsv`（`auth-session`、`active-group`）が `useStockItems.ts` を対象にしているので、ずれを確かめて記録し直す。`stock-items-sync` は #435（`withOptimisticWantToBuy` がモデルに無い）の対応待ちで記録し直さない
+- TLA+ の `covered.tsv`（`auth-session`、`active-group`、`stock-items-sync`）が `useStockItems.ts` を対象にしているので、ずれを確かめて記録し直す。`stock-items-sync` は #442 で `withOptimisticWantToBuy` がモデルに入ったので、#415 の取り直しと合わせて記録し直す
 - PR #437（#397）の上に積む。#437 のマージ後に main へ rebase する
+- Issue #441 はこの change で閉じられる（古い一覧の表示中の分岐に残る窓は design D4）
 
 ## ユーザーシナリオとテスト設計
 
@@ -54,6 +56,7 @@
 | G-2 | 保存の API を保留 → F1 が反映される → F2 を deferred で始める（保留のまま） → 保存が成功する → R が成功 → F2 が届く | R は 1 回だけ（`fetchStockItems` は 4 回：マウント・F1・F2・R）。`items` は R の一覧で、遅れて届いた F2 は捨てる | 回帰（今も進行中の取得で 1 回取り直す。2 つの条件で 2 回取り直す実装を落とす） |
 | H-1 | A-1 の保存と切り替えで、R を `new Error(...)` で reject する | ハンドラは resolve し、`mutationError` は null、`error` は null。`items` は応答を反映した一覧（他の端末の変更は次の通知まで消えて見える。design の Non-Goals） | RED（R が呼ばれないので回数で落ちる） |
 | H-2 | A-1 の保存と切り替えで、R を deferred で保留にする | R の完了を待たずにハンドラが resolve し、切り替えでは `pendingToggleIds` から外れる。そのあと R を resolve すると R の一覧になる | RED（R が呼ばれないので落ちる。今の進行中の取得による取り直しと同じく待たない） |
+| I-1 | #441 の順序。砂糖の切り替えの PATCH を保留 → F が、他の端末が砂糖を false に戻した一覧（`updatedAt` が新しい）で反映される（上書きで true のまま）→ PATCH が成功する → R（deferred）を、他の端末の値の一覧で resolve する | F の反映のあとも砂糖は true（隠れている）。ハンドラが終わると `pendingToggleIds` は空。R の反映で砂糖は false（他の端末の値）になり、`fetchStockItems` は 3 回。R は通信を待つ前提で deferred にする（すでに解決した Promise だと Map から消す前に反映され、押した値で隠れる。design D4） | RED（R が呼ばれず、砂糖が true のまま） |
 
 古い一覧の表示中に送り、応答の時点でも古い表示のままの経路（#397、常に取り直す）は変えないので、既存のテスト（「古い一覧を表示中の変更は、全件を取り直して反映する」「古い一覧を表示中の変更 API の成功は、全件の取り直しが失敗しても成功として扱う」の S-1〜S-8、「古い一覧の表示中の成功は、全件の取り直しが終わるまで保留が続く」、#413 の S-7）をそのまま回帰の確認に使い、新しくは書かない。A-3 は、送ったときは古い表示で、応答のときには古い表示が終わっている経路だけを足す。
 

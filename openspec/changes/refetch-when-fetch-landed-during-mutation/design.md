@@ -5,6 +5,7 @@
 - 応答を待つ間に、Realtime の通知による取得が他の端末の書き込みを読んで反映されると、遅れて届いた応答がその書き込みを画面から消す。進行中の取得はもう無いので、取り直しも起きない（Issue #415）
 - `stock-items-sync` モデルの `Current`（`OverwriteNewer = TRUE`）がこの反例を出す。`applyLocal` が同じ商品のより新しい書き込みを消すことは `X ⊆ {x ∈ shown : x.id > w.id}` で広めに表している
 - 古い一覧の表示中の変更（`applyMutation` の古い表示中の分岐、#397）は、応答を反映したあと常に取り直す
+- #435（#442）でモデルに楽観的な上書き（`withOptimisticWantToBuy`）が入り、別の発見が出た。切り替えの保留中に他の端末が同じ商品をあとから切り替えると、取得の反映と切り替えの `applyLocal` が押した値で上書きしてその書き込みを隠し、取り直しも起きない（Issue #441）
 
 ## Goals / Non-Goals
 
@@ -15,7 +16,7 @@
 **Non-Goals:**
 - 応答で置き換えた直後の一瞬の表示（取り直しが届くまで、他の端末の変更が消えて見える）をなくすこと
 - 取り直しが圏外で失敗したときに直すこと（今の進行中の取得による取り直しと同じく、次の通知か再読み込みで直る）
-- `withOptimisticWantToBuy` をモデルに入れること（#435）
+- 古い一覧の表示中の切り替えで、上書きが他の端末の切り替えを隠すこと（D4 の残り）
 
 ## Decisions
 
@@ -44,8 +45,18 @@
 - 変更はモデルでは送信とコミットが 1 つのステップ（`MutationCommit`）。コードは送信の前に数を取るので、コードが取り直す場合はモデルが取り直す場合を含む。取り直しが増えても正しさは崩れないので、モデルの pass はコードについても成り立つ。切り替えは `ToggleStart`（送信の前）から数える
 - `Current` は `OverwriteNewer = TRUE`、`RefetchIfFetchApplied = TRUE` で pass を期待する（置き換えで一瞬消える挙動はそのまま表す）
 - 今の挙動（`RefetchIfFetchApplied = FALSE`）は `Incident415.cfg` として fail（`SettledShowsLatest`）を期待して残す
-- `CurrentNoOverwrite` は `RefetchIfFetchApplied = FALSE` にして残す。置き換えで消えないとしたとき、#415 の取り直しに頼らずに他の経路が成り立つことを守る設定になる。`RefetchIfFetchApplied` を加えても、ほかの fail の 3 設定が同じ理由で破れることを確かめる
+- `CurrentNoOverwrite` と `CurrentNoOverwriteNoMask`（#442）は `RefetchIfFetchApplied = FALSE` にして、#442 の意味（取り直しなし）のまま残す。`CurrentNoOverwrite` は #435 の発見を示して fail、`CurrentNoOverwriteNoMask` は #415 の取り直しに頼らずに他の経路が成り立つことを守って pass。`RefetchIfFetchApplied` を加えても、ほかの fail の 3 設定が同じ理由で破れることを確かめる
 - README の表、反例、抽象化の前提、コードとの対応を書き直す
+
+### D4: #441 も同じ取り直しで直る
+
+#441 の順序（切り替えの PATCH がコミット → 他の端末が同じ商品を戻す → その Realtime の取得が反映され、上書きで隠れる → PATCH の応答で `applyLocal`）では、隠す取得は切り替えの `since` のあとに反映されているので、D1 の条件で取り直す。取り直しの応答は通信を待つので、`handleToggleWantToBuy` が `await applyMutation` のあとに `optimisticWantToBuyRef` から消したあとで `applyFetched` → `withOptimisticWantToBuy` を通り、他の端末の値が出る。
+
+上書きが隠すのは、切り替えの書き込みより後にコミットされた書き込みだけ（それより前の書き込みは PATCH が上書きする）。そういう書き込みが画面に出るのは取得の反映か自分の変更の応答で、自分の変更の書き込みは want_to_buy を逆にしない。だから隠す場面では必ず取得が反映されており、#441 の推奨（切り替えの成功のたびに取り直す）にしなくても足りる。モデルでは `Current` が pass し、`CurrentNoOverwrite` に `RefetchIfFetchApplied = TRUE` だけを入れた写しも pass する。
+
+残り:
+- 取り直しの応答が Map から消したあとに届くことは、通信の往復（`fetch` の応答はタスクで届く）に頼る。すでに解決した Promise を返す `fetchStockItems` では、`await applyMutation` の続きより先に `applyFetched` が走り、押した値で隠れる（テストの I-1 は取り直しを deferred にしている）
+- 古い一覧の表示中の分岐（#397）は、全件の取り直しを `await` して反映してから Map を消す。その取り直しや、待つ間に反映された取得が他の端末の切り替えを運ぶと、上書きで隠れたまま落ち着きうる。この分岐はモデルに入っておらず（README の「入れていないもの」）、この change では直さない
 
 ## Risks / Trade-offs
 
