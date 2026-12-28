@@ -52,7 +52,7 @@
 
 #441 の順序（切り替えの PATCH がコミット → 他の端末が同じ商品を戻す → その Realtime の取得が反映され、上書きで隠れる → PATCH の応答で `applyLocal`）では、隠す取得は切り替えの `since` のあとに反映されているので、D1 の条件で取り直す。取り直しの応答は通信を待つので、`handleToggleWantToBuy` が `await applyMutation` のあとに `optimisticWantToBuyRef` から消したあとで `applyFetched` → `withOptimisticWantToBuy` を通り、他の端末の値が出る。
 
-上書きが隠すのは、切り替えの書き込みより後にコミットされた書き込みだけ（それより前の書き込みは PATCH が上書きする）。そういう書き込みが画面に出るのは取得の反映か自分の変更の応答で、自分の変更の書き込みは want_to_buy を逆にしない。だから隠す場面では必ず取得が反映されており、#441 の推奨（切り替えの成功のたびに取り直す）にしなくても足りる。モデルでは `Current` が pass し、`CurrentNoOverwrite` に `RefetchIfFetchApplied = TRUE` だけを入れた写しも pass する。
+#441 の推奨（切り替えの成功のたびに取り直す）にしなくても足りる。上書きが隠すのは切り替えの書き込みより後にコミットされた書き込み x だけ（それより前の書き込みは PATCH が上書きする）で、x には x 自身の Realtime の通知がある。その取得（か、それを捨てて代わる取り直し）は、切り替えの応答を待つ間に反映されれば D1 で取り直しを起こし、応答の時点で進行中なら `pending` で取り直しを起こし、切り替えが終わってから発行されれば上書きが外れてから反映される。x が同じ商品への自分の変更（保存など）の応答の行で画面に入って隠れる場合も同じ。モデルでは `Current` が pass し、`CurrentNoOverwrite` に `RefetchIfFetchApplied = TRUE` だけを入れた写しも pass する。
 
 残り:
 - 取り直しの応答が Map から消したあとに届くことは、通信の往復（`fetch` の応答はタスクで届く）に頼る。すでに解決した Promise を返す `fetchStockItems` では、`await applyMutation` の続きより先に `applyFetched` が走り、押した値で隠れる（テストの I-1 は取り直しを deferred にしている）
