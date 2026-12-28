@@ -61,14 +61,14 @@ d=$(mktemp -d) && cp tools/stock-items-sync/model/StockItemsSync.tla "$d/" &&
 |--------|------|---------------|
 | `Init` | `useStockItems.ts` の `useState(initialItems ?? [])`（106 行目）、メインの取得 effect が初回を飛ばす `consumedInitialItemsRef`（320〜327 行目）、`useStockItemsRealtime.ts` の SUBSCRIBED（49〜55 行目） | 一覧は DB と同じ（SSR の一覧）。最初の SUBSCRIBED の通知が 1 つ待っている |
 | `RemoteWrite` | 他の端末の書き込み | `db` に書き込みを足し、Realtime の通知を 1 つ増やす。`OptimisticOverride` と `MaskNewer` が TRUE のときは、どの切り替えの商品を押した値と逆にするか（`tgt`）を選ぶ。選ぶのは、その時点で保留中でコミット済みの切り替えの中から（`Masked` は `x.id > t.w.id` を求めるので、ほかの切り替えを選んでも隠れる書き込みは変わらず、状態が分かれるだけ） |
-| `MutationCommit` | `handleCreate`（506〜539 行目）、`handleSave`（541〜552 行目）、`handleConfirmDelete`（609〜626 行目）、`handleImageSelect`（640〜656 行目）の API 呼び出しがコミットされる | 応答までは画面が変わらないので、送信とコミットを 1 ステップにした。自分の書き込みにも Realtime の通知が来る |
-| `MutationResponse(w)` | 応答が届き `applyMutation`（491〜504 行目）→ `applyLocal`（223〜239 行目） | 下の `ApplyLocal(w)` |
+| `MutationCommit` | `handleCreate`（518〜551 行目）、`handleSave`（553〜564 行目）、`handleConfirmDelete`（621〜638 行目）、`handleImageSelect`（652〜668 行目）の API 呼び出しがコミットされる | 応答までは画面が変わらないので、送信とコミットを 1 ステップにした。自分の書き込みにも Realtime の通知が来る |
+| `MutationResponse(w)` | 応答が届き `applyMutation`（493〜516 行目）→ `applyLocal`（223〜239 行目） | 下の `ApplyLocal(w)` |
 | `ApplyLocal(w)` | `applyLocal` の `pending = latestFetchRef > lastAppliedRef`、`lastAppliedRef = ++latestFetchRef`、`setItems((prev) => withOptimisticWantToBuy(update(prev)))`、`pending` なら取り直し。`update` は `stockItemsList.ts` の `addStockItem`（21 行目）/ `replaceStockItem`（25 行目）/ `removeStockItem`（17 行目）で、API の応答（`stock_item_pg.go` の `UPDATE ... RETURNING` の行全体）で商品を置き換える | 同期的なので 1 ステップ。`list = ((shown \ X) ∪ Y) ∪ {w}`、`shown' = list \ Masked(list)`。X は画面にある w より後の書き込みの部分集合（`OverwriteNewer = FALSE` なら空。保留中の切り替えのコミット済みの書き込みは、上書きが値を守るので除く：`Kept`、#424）、Y は画面に無い w より前の書き込みの部分集合。取り直しの種類は `local` |
 | 上書き（`Masked`） | `withOptimisticWantToBuy`（196〜205 行目）。`optimisticWantToBuyRef` に、保留中の切り替えの商品の押した値がある | 保留中でコミット済みの切り替え t について、`t.id ∈ x.tgt` かつ `x.id > t.w.id` の書き込み x を除く。`MaskNewer = FALSE` なら何も除かない。下の「楽観的な上書き」 |
-| `ToggleStart` | `handleToggleWantToBuy` の Map への登録（557 行目）と先行反映（559〜563 行目） | 印 `optimistic` を付け、クリック時の一覧を `base` に残す。Map の中身は、保留中の切り替えの集合 `toggles` と同じ |
-| `ToggleCommit(t)` | PATCH（`{ wantToBuy: !item.wantToBuy }`、565〜570 行目）がコミットされる | `db` に書き込みを足し、Realtime の通知を 1 つ増やす |
-| `ToggleOk(t)` | 応答が届き `applyMutation`（571 行目）→ `applyLocal`、そのあと Map から消す（572 行目） | `ApplyLocal(t.w)` のあと印を消す。`ApplyLocal` の上書きは t を含む（同じステップで `toggles` から t を外すが、`Masked` は外す前の `toggles` で決める）。`applyLocal` の `setItems` に渡す関数は描画のときに走ることがあり、572 行目は `await applyMutation` の後なので、Map を消したあとに走りうる。t の商品については、`replaceStockItem` が押した値を持つ w1 の行を書くので、上書きがあってもなくても結果は同じ |
-| `ToggleFailUncommitted(t)` | PATCH がコミットされずに失敗し、catch（574〜590 行目）。Map を先に消す（575 行目） | 書き戻し（下）、`RefetchAfterToggleFailure` なら取り直し（種類 `toggle`）。catch は同期的なので 1 ステップ。上書きはしない |
+| `ToggleStart` | `handleToggleWantToBuy` の Map への登録（569 行目）と先行反映（571〜575 行目） | 印 `optimistic` を付け、クリック時の一覧を `base` に残す。Map の中身は、保留中の切り替えの集合 `toggles` と同じ |
+| `ToggleCommit(t)` | PATCH（`{ wantToBuy: !item.wantToBuy }`、577〜582 行目）がコミットされる | `db` に書き込みを足し、Realtime の通知を 1 つ増やす |
+| `ToggleOk(t)` | 応答が届き `applyMutation`（583 行目）→ `applyLocal`、そのあと Map から消す（584 行目） | `ApplyLocal(t.w)` のあと印を消す。`ApplyLocal` の上書きは t を含む（同じステップで `toggles` から t を外すが、`Masked` は外す前の `toggles` で決める）。`applyLocal` の `setItems` に渡す関数は描画のときに走ることがあり、584 行目は `await applyMutation` の後なので、Map を消したあとに走りうる。t の商品については、`replaceStockItem` が押した値を持つ w1 の行を書くので、上書きがあってもなくても結果は同じ |
+| `ToggleFailUncommitted(t)` | PATCH がコミットされずに失敗し、catch（586〜602 行目）。Map を先に消す（587 行目） | 書き戻し（下）、`RefetchAfterToggleFailure` なら取り直し（種類 `toggle`）。catch は同期的なので 1 ステップ。上書きはしない |
 | `ToggleFailCommitted(t)` | PATCH はコミットされたが応答が失われ（`api.ts` の `updateStockItem` の時間切れ、67〜84 行目）、catch | 同上 |
 | `Deliver` | `useStockItemsRealtime.ts` の postgres_changes（44〜48 行目）と SUBSCRIBED（49〜55 行目）→ `handleRealtimeChange`（480〜485 行目） | 通知を 1 つ減らし、連番を振って取得を発行する（種類 `realtime`） |
 | `Read(f)` | `api.ts` の `fetchStockItems`（38〜48 行目）→ バックエンドの GET /api/stock-items（1 文の SELECT） | その時点の `db` を 1 ステップで読む |
@@ -97,7 +97,7 @@ d=$(mktemp -d) && cp tools/stock-items-sync/model/StockItemsSync.tla "$d/" &&
 - **自分の変更の失敗は入れない**：作成・保存・削除・画像の変更がコミットのあとに応答だけ失敗しても、コードは画面を変えず取り直さない。Realtime の通知が直すので、性質には関係しない
 - **入れていないもの**（design.md の Non-Goals）：グループの切り替えと推測グループ（#319）、古い一覧（保存済み HTML）を表示している間の取り直し（`staleActiveRef`、online / 画面復帰、`applyMutation` の古い表示中の分岐）、401 / 403 による消去と、古い表示中の拒否の扱い（`handleStaleRejection`。#396 で、より新しい取得の反映後に届いた拒否を捨てるようになった）、トークン更新（#362 からトークンは ref で、取り直さない）、変更の失敗の帯の文言（#421 の画像だけの失敗も含む）
 - **VIEW による状態の同一視**：`"shared"` のときだけ、捨てられることが決まった取得（連番 < `lastApplied`）の読んだ中身と、連番の絶対値を区別しない。生きている取得の順序と、捨てられる取得の数（読んだもの・まだ読んでいないもの）は区別する。`pending`（`latest > lastApplied`）は生きている取得があることと同じなので、これも保たれる。VIEW は連番による破棄を前提にするので、`"none"` と `"perPath"` では全変数で区別する。VIEW を付けると状態数は約 10 分の 1 になる（`CurrentNoOverwrite` で 2,138,335 → 176,868）が、破棄の規則が壊れても気づけない（`Dropped` の `"shared"` の行を常に偽にしても pass する）。そのため CI の設定は VIEW を使わず、VIEW は上限を広げて手元で回すときだけに使う
-- **画像つきの作成は 1 つの書き込み**：`handleCreate` は作成と画像の更新で 2 回コミットするが、`applyLocal` は最後の応答（両方を含む行）で 1 回だけ反映する（520〜534 行目）。両方を含む行なので、1 つの書き込みとして表しても結果は変わらない。画像の更新が失敗したとき（#421）は作成の行だけを反映する。画像の更新がコミットされたのに応答が失われた（`updateStockItem` の時間切れ）ときは、画像の書き込みは `applyLocal` を通らず Realtime の通知だけで届くので、他の端末の書き込みと同じ形になる
+- **画像つきの作成は 1 つの書き込み**：`handleCreate` は作成と画像の更新で 2 回コミットするが、`applyLocal` は最後の応答（両方を含む行）で 1 回だけ反映する（532〜546 行目）。両方を含む行なので、1 つの書き込みとして表しても結果は変わらない。画像の更新が失敗したとき（#421）は作成の行だけを反映する。画像の更新がコミットされたのに応答が失われた（`updateStockItem` の時間切れ）ときは、画像の書き込みは `applyLocal` を通らず Realtime の通知だけで届くので、他の端末の書き込みと同じ形になる
 - **切り替え中の同じ商品の 2 回目のクリック**：#411（Issue #408）で、応答待ちの商品のトグルと削除は押せなくなった（`pendingToggleIdsRef` で同じ商品の 2 回目を弾く）。別の商品の切り替えは並行しうるが、`MaxToggles = 1` のモデルでは扱わない
 
 ## 反例
@@ -140,7 +140,7 @@ w1 = 自分の切り替え, w2 = 他の端末の切り替え（同じ商品を�
                        上書きも押した値。Map を消す                              shown={w1}, lastApplied=4
 ```
 
-`useStockItems.ts` と照らすと：557 行目で Map に `!item.wantToBuy` が入り、565〜570 行目の PATCH がコミットされる。他の端末が同じ商品を `item.wantToBuy` に戻す。Realtime の通知ごとに `handleRealtimeChange`（480〜485 行目）が取得を発行し、`applyFetched`（207〜217 行目）は捨てずに反映するが、`withOptimisticWantToBuy`（196〜205 行目）が wantToBuy を Map の値にする。PATCH の応答で `applyLocal`（223〜239 行目）が走るが、進行中の取得は無いので `pending` は偽で取り直さない。置き換えた行（w1 の時点）にも上書きがかかる。572 行目で Map を消したあとは、待っている通知も取得も無いので、画面は押した値、DB は他の端末の値のまま落ち着く。
+`useStockItems.ts` と照らすと：569 行目で Map に `!item.wantToBuy` が入り、577〜582 行目の PATCH がコミットされる。他の端末が同じ商品を `item.wantToBuy` に戻す。Realtime の通知ごとに `handleRealtimeChange`（480〜485 行目）が取得を発行し、`applyFetched`（207〜217 行目）は捨てずに反映するが、`withOptimisticWantToBuy`（196〜205 行目）が wantToBuy を Map の値にする。PATCH の応答で `applyLocal`（223〜239 行目）が走るが、進行中の取得は無いので `pending` は偽で取り直さない。置き換えた行（w1 の時点）にも上書きがかかる。584 行目で Map を消したあとは、待っている通知も取得も無いので、画面は押した値、DB は他の端末の値のまま落ち着く。
 
 `applyLocal` が新しい書き込みを消さなくても（#415 を直しても）起きる。取得の反映と切り替えの `applyLocal` のどちらの上書きも、ひとつだけでこの結果になる（下の「pass が自明でないこと」）。#413 の design.md は「他の端末が保留中に同じ商品を逆に切り替えた場合、PATCH の結果（最後に書いた方の値）で落ち着く」としているが、他の端末の書き込みが PATCH のコミットより後のときは、最後に書いたのは他の端末なのに PATCH の結果で落ち着く。
 
