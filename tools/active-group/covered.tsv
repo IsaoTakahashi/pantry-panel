@@ -1,7 +1,7 @@
 frontend/src/contexts/AuthContext.tsx	d1b096ecc13e21d1f0e027fd2f33e9bd49096c6d
 frontend/src/components/AuthGuard.tsx	cde5dd625c79f06a38cd72c1eaa8e8223e912654
 frontend/src/app/stock-items/StockItemsClient.tsx	e1f9d7ea9fa26f39433fcbfa6ab014c57908ed2e
-frontend/src/app/stock-items/useStockItems.ts	07daa4762c40a7ec8430f2d85d777c575ce334fd
+frontend/src/app/stock-items/useStockItems.ts	23bf879f28a3c0361a3709aea056f079460dd8db
 frontend/src/app/stock-items/getInitialStockItems.ts	9abe3a683dcdd67fea064ba2f7bdc5580c66f2b4
 frontend/src/app/stock-items/page.tsx	efb7af7465a4bbee745def2484a34f43da050966
 frontend/src/app/layout.tsx	8fee91d59e9f8df345d0bf79eeade0a6ffa14e7e
