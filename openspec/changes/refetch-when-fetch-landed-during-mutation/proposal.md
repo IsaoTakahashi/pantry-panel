@@ -30,7 +30,7 @@
 - `tools/stock-items-sync/`（モデル、cfg、expect.tsv、README）と `.github/workflows/formal.yml` の対象（cfg の名前を変えるなら）
 - TLA+ の `covered.tsv`（`auth-session`、`active-group`、`stock-items-sync`）が `useStockItems.ts` を対象にしているので、ずれを確かめて記録し直す。`stock-items-sync` は #442 で `withOptimisticWantToBuy` がモデルに入ったので、#415 の取り直しと合わせて記録し直す
 - PR #437（#397）の上に積む。#437 のマージ後に main へ rebase する
-- Issue #441 はこの change で閉じられる（古い一覧の表示中の分岐に残る窓は design D4）
+- Issue #441 はこの change で閉じられる（古い一覧の表示中の分岐に残る窓は design D4、Issue #444）
 
 ## ユーザーシナリオとテスト設計
 

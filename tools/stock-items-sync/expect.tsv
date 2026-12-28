@@ -6,7 +6,8 @@
 # awaited, so applyLocal refetches (#415) and the refetch lands after the override is gone.
 Current	pass	TypeOK,SettledShowsLatest
 # Incident415: before #415, applyLocal refetches only when a fetch is pending. It undoes a newer
-# write that a fetch already showed, with no refetch (SettledShowsLatest).
+# write that a fetch already showed, with no refetch, or (it also has the override) a toggle's
+# applyLocal hides another device's newer toggle with no refetch, #441 (SettledShowsLatest).
 Incident415	fail	SettledShowsLatest
 # CurrentNoOverwrite: applyLocal never undoing a newer write, without #415's refetch (as #442 found
 # #435). While a toggle is pending, the override puts the clicked value on another device's newer
