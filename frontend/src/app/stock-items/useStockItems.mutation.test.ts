@@ -2207,13 +2207,18 @@ describe("応答を待つ間に取得が反映されていたら、応答で書�
       );
     });
 
-    // F も R も、作成のあとに他の端末が消したので、みりんを含まない
+    // F も R も、作成のあとに他の端末が消したので、みりんを含まない。
+    // F が反映されたことを見分けるため、F と R には他の端末の砂糖の変更も入れる
+    const afterDelete = [shoyu, miso, satoRenamed];
     vi.mocked(fetchStockItems)
-      .mockResolvedValueOnce(serverList)
-      .mockResolvedValueOnce(serverList);
+      .mockResolvedValueOnce(afterDelete)
+      .mockResolvedValueOnce(afterDelete);
     await act(async () => {
       triggerRealtime();
     });
+    await waitFor(() =>
+      expect(byId(result.current.items, "3")?.name).toBe("上白糖"),
+    );
     expect(fetchStockItems).toHaveBeenCalledTimes(2);
 
     await act(async () => {
@@ -2221,7 +2226,7 @@ describe("応答を待つ間に取得が反映されていたら、応答で書�
       await handler;
     });
 
-    await waitFor(() => expect(result.current.items).toEqual(serverList));
+    await waitFor(() => expect(result.current.items).toEqual(afterDelete));
     expect(byId(result.current.items, "new")).toBeUndefined();
     expect(fetchStockItems).toHaveBeenCalledTimes(3);
   });
@@ -2523,6 +2528,7 @@ describe("応答を待つ間に取得が反映されていたら、応答で書�
       });
       expect(fetchStockItems).toHaveBeenCalledTimes(3);
       expect(result.current.pendingToggleIds.size).toBe(0);
+      expect(result.current.items).toEqual(c.responded);
 
       await act(async () => {
         r.resolve(c.refetched);

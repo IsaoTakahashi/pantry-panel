@@ -102,7 +102,7 @@ design.md D4 からの変更:
 `Commit` は、依存配列が変わった effect だけを順に実行する。
 
 - `AuthGuard`：押し出す条件が成り立てば `/no-group` へ移し、StockItemsClient を外す。今のセッションについて「所属なし」の答えを受け取っていなければ、`wrongPush` を立てる
-- メインの取得（依存は `hasAccessToken`、`effectiveGroupId`、`retryTick`）：前の取得を取り消す（cleanup の `cancelled`）。トークンかグループが無ければ何もしない。SSR の一覧があり、まだ使っていなければ、一度だけ取得を飛ばす（329〜336 行目。今のコードは `effectiveGroupId` が SSR のグループと同じかを見ない）。`speculativeFailureRef` が別の ID のものなら消し（339〜341 行目）、エラーを消して取得を発行する
+- メインの取得（依存は `hasAccessToken`、`effectiveGroupId`、`retryTick`）：前の取得を取り消す（cleanup の `cancelled`）。トークンかグループが無ければ何もしない。SSR の一覧があり、まだ使っていなければ、一度だけ取得を飛ばす（329〜336 行目。今のコードは `effectiveGroupId` が SSR のグループと同じかを見ない）。`speculativeFailureRef` が別の ID のものなら消し（348〜350 行目）、エラーを消して取得を発行する
 - 再試行（依存は `isGroupConfirmed`、`effectiveGroupId`）：確定していて、`speculativeFailureRef` が今の `effectiveGroupId` なら、記録を消して `retryTick` を進める
 
 ### 在庫の取得の応答

@@ -53,7 +53,7 @@ d=$(mktemp -d) && cp tools/stock-items-sync/model/StockItemsSync.tla "$d/" &&
 
 ## action と実装の対応
 
-行番号は `covered.tsv` のハッシュの時点のもの。#415 で足した部分（`appliedFetchCountRef`、`since`）は、`covered.tsv` を #435 の対応まで記録し直さないので、名前で示す。
+行番号は `covered.tsv` のハッシュの時点のもの。#415 で足した部分（`appliedFetchCountRef`、`since`）は、`covered.tsv` を #435 の対応まで記録し直さないので、名前で示す。ハッシュの時点は #415 の前なので、今のコードの行番号とはずれている。#435 で記録し直す（rehash する）ときに、行番号もまとめて直す。
 
 | action | 実装 | モデルでの扱い |
 |--------|------|---------------|
