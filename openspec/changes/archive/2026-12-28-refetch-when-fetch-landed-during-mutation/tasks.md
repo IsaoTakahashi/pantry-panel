@@ -15,7 +15,7 @@
 ## 3. 検証
 
 - [x] 3.1 取り直しの条件から「取得が反映された」を外す・数を自分の変更の反映でも増やす・数を捨てた取得でも増やす・`since` をハンドラの await の後で取る、をそれぞれ一時的に入れてテストが落ちることを確かめる（戻す）。モデルでは `Respond` で記録を TRUE にするのをやめると `Current` が fail することを確かめる。結果をこのファイルに表で残す
-- [ ] 3.2 `npx biome check`・`npx tsc --noEmit`・`npm test` がローカルで通り、push 後に `gh pr checks --watch` で CI が通ることを確認する
+- [x] 3.2 `npx biome check`・`npx tsc --noEmit`・`npm test` がローカルで通り、push 後に `gh pr checks --watch` で CI が通ることを確認する
 
 ## 3.1 の結果
 
