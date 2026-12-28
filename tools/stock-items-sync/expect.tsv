@@ -1,16 +1,20 @@
 # Expected TLC verdict per config (tools/tla/check.sh). See README.md.
 # <config>	<pass|fail>	<pass: properties the config must check | fail: the property that breaks>
-# Current: the code today. Known findings #415 and #435; flip to pass when both are fixed. applyLocal puts
-# the item's row as of the own write on screen and undoes a newer write to the same item that a
-# fetch already showed, with no refetch (SettledShowsLatest).
-Current	fail	SettledShowsLatest
-# CurrentNoOverwrite: the code today with applyLocal never undoing a newer write (the target of
-# #415's fix). Finding #435 (fix: #441): while a toggle is pending, the optimistic override (#419 / #428) puts
-# the clicked value on another device's newer toggle of the item, and the toggle's applyLocal
-# does not refetch (SettledShowsLatest).
+# Current: the code today (#415 fixed). applyLocal may undo a newer write to the same item that a
+# fetch already showed, and while a toggle is pending the optimistic override (#419 / #428) may hide
+# another device's newer toggle of the item (#435). Both need a fetch applied while the response was
+# awaited, so applyLocal refetches (#415) and the refetch lands after the override is gone.
+Current	pass	TypeOK,SettledShowsLatest
+# Incident415: before #415, applyLocal refetches only when a fetch is pending. It undoes a newer
+# write that a fetch already showed, with no refetch, or (it also has the override) a toggle's
+# applyLocal hides another device's newer toggle with no refetch, #441 (SettledShowsLatest).
+Incident415	fail	SettledShowsLatest
+# CurrentNoOverwrite: applyLocal never undoing a newer write, without #415's refetch (as #442 found
+# #435). While a toggle is pending, the override puts the clicked value on another device's newer
+# toggle of the item, and the toggle's applyLocal does not refetch (SettledShowsLatest).
 CurrentNoOverwrite	fail	SettledShowsLatest
-# CurrentNoOverwriteNoMask: also the override never hiding a newer write (the target of the
-# #435 fix). Every other path holds.
+# CurrentNoOverwriteNoMask: also the override never hiding a newer write, without #415's refetch.
+# Every other path holds.
 CurrentNoOverwriteNoMask	pass	TypeOK,SettledShowsLatest
 # Incident338: before #367 (Issue #338), no fetch sequence. An older response overwrites a newer one.
 Incident338	fail	SettledShowsLatest

@@ -24,18 +24,22 @@ CONSTANTS
     OptimisticOverride, \* TRUE since #419 / #428: while a toggle is pending,
                     \* applyFetched and applyLocal replace the item's
                     \* wantToBuy with the clicked value (withOptimisticWantToBuy)
-    MaskNewer       \* with OptimisticOverride, TRUE as the code is (#435):
+    MaskNewer,      \* with OptimisticOverride, TRUE as the code is (#435):
                     \* the replaced value can hide a write to the item that
                     \* committed after the toggle's own write. FALSE: it never does
+    RefetchIfFetchApplied  \* TRUE since #415: applyLocal also refetches when a
+                           \* fetch was applied while the response was awaited
 
 ASSUME Guard \in {"shared", "none", "perPath"}
 ASSUME RefetchAfterToggleFailure \in BOOLEAN
 ASSUME OverwriteNewer \in BOOLEAN
 ASSUME OptimisticOverride \in BOOLEAN
 ASSUME MaskNewer \in BOOLEAN
+ASSUME RefetchIfFetchApplied \in BOOLEAN
 
 \* realtime: handleRealtimeChange (postgres_changes, SUBSCRIBED)
-\* local:    the refetch in applyLocal when a fetch was pending
+\* local:    the refetch in applyLocal (a fetch was pending, or since #415
+\*           one was applied while the response was awaited)
 \* toggle:   the refetch after a failed toggle
 FetchKinds == {"realtime", "local", "toggle"}
 WriteKinds == {"remote", "mut", "toggle"}
@@ -57,8 +61,10 @@ VARIABLES
     lastApplied,  \* lastAppliedRef
     appliedBy,    \* perPath only (stays 0 otherwise): per fetch kind, the seq
                   \* it last applied
-    mutPending,   \* own mutations committed, response not yet back
-    toggles,      \* own toggles not yet resolved: [id, st, base, w]
+    mutPending,   \* own mutations committed, response not yet back: [w, fa]
+    toggles,      \* own toggles not yet resolved: [id, st, base, w, fa]
+                  \* fa (both): a fetch was applied since the record was made,
+                  \* i.e. appliedFetchCountRef > since in the code
     remoteUsed, mutsUsed, togglesUsed
 
 vars == <<db, nextId, shown, optimistic, notes, fetches, latest, lastApplied,
@@ -74,8 +80,9 @@ TypeOK ==
     /\ \A f \in fetches : f.kind \in FetchKinds /\ f.read \in BOOLEAN /\ f.snap \subseteq db
     /\ latest \in Nat /\ lastApplied \in Nat /\ lastApplied <= latest
     /\ appliedBy \in [FetchKinds -> Nat]
-    /\ mutPending \subseteq db
+    /\ \A m \in mutPending : m.w \in db /\ m.fa \in BOOLEAN
     /\ \A t \in toggles : t.st \in {"sent", "committed"} /\ t.base \subseteq Writes
+                         /\ t.fa \in BOOLEAN
     /\ remoteUsed <= MaxRemote /\ mutsUsed <= MaxMutations /\ togglesUsed <= MaxToggles
 
 \* Mount: `items` is the SSR initialItems, which is the DB at mount, and the
@@ -121,11 +128,15 @@ RemoteWrite ==
 
 \* createStockItem / updateStockItem / deleteStockItem commits. Nothing
 \* changes on screen before the response, so sending and committing are one step.
+\* The code takes since = appliedFetchCountRef before sending, so it also counts
+\* fetches applied between sending and committing, which fa here does not; it
+\* refetches at least whenever the model does (README).
 MutationCommit ==
     /\ mutsUsed < MaxMutations
     /\ mutsUsed' = mutsUsed + 1
     /\ Commit([id |-> nextId, kind |-> "mut", tgt |-> {}])
-    /\ mutPending' = mutPending \cup {[id |-> nextId, kind |-> "mut", tgt |-> {}]}
+    /\ mutPending' = mutPending \cup {[w |-> [id |-> nextId, kind |-> "mut", tgt |-> {}],
+                                       fa |-> FALSE]}
     /\ UNCHANGED <<shown, optimistic, fetches, latest, lastApplied, appliedBy,
                    toggles, remoteUsed, togglesUsed>>
 
@@ -151,8 +162,8 @@ Kept ==
        THEN {t.w : t \in {u \in toggles : u.st = "committed"}}
        ELSE {}
 
-\* applyLocal(groupId, update) for the committed write w, in one step (it is
-\* synchronous). The update is addStockItem / replaceStockItem /
+\* applyLocal(groupId, update, since) for the committed write w, in one step
+\* (it is synchronous). The update is addStockItem / replaceStockItem /
 \* removeStockItem with the API response, which is the item's whole row as
 \* of w's commit. So it can undo a later write to the same item already on
 \* screen (X), and brings in earlier writes to that item (Y). Which writes
@@ -160,13 +171,15 @@ Kept ==
 \* withOptimisticWantToBuy (since #428): an update that would undo a pending
 \* toggle's committed write keeps its value (Kept), and a newer write to that
 \* item is hidden (Masked). During ToggleOk(t), t is still in toggles: the
-\* map entry is deleted after applyMutation.
-ApplyLocal(w) ==
+\* map entry is deleted after applyMutation. fa is the record's
+\* appliedFetchCountRef > since; it refetches once, as when pending (#415).
+ApplyLocal(w, fa) ==
     LET pending == latest > lastApplied
+        refetch == pending \/ (RefetchIfFetchApplied /\ fa)
         seq     == latest + 1
     IN /\ lastApplied' = seq
-       /\ latest' = IF pending THEN seq + 1 ELSE seq
-       /\ fetches' = IF pending THEN fetches \cup {NewFetch(seq + 1, "local")}
+       /\ latest' = IF refetch THEN seq + 1 ELSE seq
+       /\ fetches' = IF refetch THEN fetches \cup {NewFetch(seq + 1, "local")}
                                 ELSE fetches
        /\ appliedBy' = IF Guard = "perPath" THEN [appliedBy EXCEPT !["local"] = seq]
                                           ELSE appliedBy
@@ -177,10 +190,10 @@ ApplyLocal(w) ==
               IN shown' = list \ Masked(list)
 
 \* The response of an own mutation reaches applyMutation -> applyLocal.
-MutationResponse(w) ==
-    /\ w \in mutPending
-    /\ mutPending' = mutPending \ {w}
-    /\ ApplyLocal(w)
+MutationResponse(m) ==
+    /\ m \in mutPending
+    /\ mutPending' = mutPending \ {m}
+    /\ ApplyLocal(m.w, m.fa)
     /\ UNCHANGED <<db, nextId, optimistic, notes, toggles, remoteUsed, mutsUsed,
                    togglesUsed>>
 
@@ -188,12 +201,13 @@ MutationResponse(w) ==
 
 \* handleToggleWantToBuy: setItems flips the item before the PATCH is sent.
 \* The flipped value is no write; `base` is the list at the click, whose
-\* want_to_buy for the item the revert writes back.
+\* want_to_buy for the item the revert writes back. since is taken here, before
+\* the PATCH, so fa counts from the click.
 ToggleStart ==
     /\ togglesUsed < MaxToggles
     /\ togglesUsed' = togglesUsed + 1
     /\ toggles' = toggles \cup {[id |-> togglesUsed + 1, st |-> "sent",
-                                 base |-> shown, w |-> NoWrite]}
+                                 base |-> shown, w |-> NoWrite, fa |-> FALSE]}
     /\ optimistic' = optimistic \cup {togglesUsed + 1}
     /\ UNCHANGED <<db, nextId, shown, notes, fetches, latest, lastApplied,
                    appliedBy, mutPending, remoteUsed, mutsUsed>>
@@ -211,7 +225,7 @@ ToggleOk(t) ==
     /\ t.st = "committed"
     /\ toggles' = toggles \ {t}
     /\ optimistic' = optimistic \ {t.id}
-    /\ ApplyLocal(t.w)
+    /\ ApplyLocal(t.w, t.fa)
     /\ UNCHANGED <<db, nextId, notes, mutPending, remoteUsed, mutsUsed, togglesUsed>>
 
 \* The catch block, in one step: delete the map entry (no override), write back item.wantToBuy as seen at the
@@ -262,23 +276,27 @@ Dropped(f) ==
     \/ Guard = "perPath" /\ f.seq < appliedBy[f.kind]
 
 \* The response reaches applyFetched(fetchId, groupId, data), which applies
-\* withOptimisticWantToBuy with the toggles pending now (since #419).
+\* withOptimisticWantToBuy with the toggles pending now (since #419). Applying
+\* it bumps appliedFetchCountRef, so every awaited mutation and toggle (sent or
+\* committed) now has a fetch applied since its since. A dropped one does not.
 Respond(f) ==
     /\ f.read
     /\ fetches' = fetches \ {f}
     /\ IF Dropped(f)
-          THEN UNCHANGED <<shown, lastApplied, appliedBy>>
+          THEN UNCHANGED <<shown, lastApplied, appliedBy, mutPending, toggles>>
           ELSE /\ shown' = f.snap \ Masked(f.snap)
                /\ lastApplied' = f.seq
                /\ appliedBy' = IF Guard = "perPath" THEN [appliedBy EXCEPT ![f.kind] = f.seq]
                                                   ELSE appliedBy
-    /\ UNCHANGED <<db, nextId, optimistic, notes, latest, mutPending, toggles,
+               /\ mutPending' = {[m EXCEPT !.fa = TRUE] : m \in mutPending}
+               /\ toggles' = {[t EXCEPT !.fa = TRUE] : t \in toggles}
+    /\ UNCHANGED <<db, nextId, optimistic, notes, latest,
                    remoteUsed, mutsUsed, togglesUsed>>
 
 Next ==
     \/ RemoteWrite
     \/ MutationCommit
-    \/ \E w \in mutPending : MutationResponse(w)
+    \/ \E m \in mutPending : MutationResponse(m)
     \/ ToggleStart
     \/ \E t \in toggles : ToggleCommit(t) \/ ToggleOk(t)
                           \/ ToggleFailUncommitted(t) \/ ToggleFailCommitted(t)
@@ -302,7 +320,8 @@ SettledShowsLatest == Settled => shown = db /\ optimistic = {}
 \* in the numbers themselves, keeping the order of the live fetches and how
 \* many doomed ones are in flight, read and not yet read (so that reading a
 \* doomed fetch is still a step and its drop is still explored). pending (latest > lastApplied) holds
-\* exactly when a live fetch is in flight, so the view keeps it too.
+\* exactly when a live fetch is in flight, so the view keeps it too. The fa
+\* flags are inside mutPending and toggles, which the view keeps whole.
 Live == {f \in fetches : f.seq > lastApplied}
 Rank(f) == Cardinality({g \in Live : g.seq <= f.seq})
 View ==

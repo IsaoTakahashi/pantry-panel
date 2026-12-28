@@ -204,11 +204,16 @@ export function useStockItems(
     );
   }, []);
 
+  // 反映した取得の数。捨てた取得と自分の変更の反映（applyLocal）は数えない。
+  // 変更を送る前の数と比べ、応答を待つ間に取得が反映されたかを知る（#415, D1）。
+  const appliedFetchCountRef = useRef(0);
+
   const applyFetched = useCallback(
     (fetchId: number, groupId: string | undefined, data: StockItem[]) => {
       if (groupId !== effectiveGroupIdRef.current) return;
       if (fetchId < lastAppliedRef.current) return;
       lastAppliedRef.current = fetchId;
+      appliedFetchCountRef.current += 1;
       staleActiveRef.current = false;
       setItems(withOptimisticWantToBuy(data));
       setStaleAgeMs(null);
@@ -218,18 +223,22 @@ export function useStockItems(
 
   // 変更の成功を手元の一覧に反映する。取得と同じ通し番号に乗せるので、書き換え
   // より前に始めた取得の応答は applyFetched で捨てられる（Issue #371, D2）。
-  // 進行中の取得があったときは、その取得が運んだ他の端末の変更を失わないよう、
-  // 書き換えのあとに取り直す。
+  // 次のときは、他の端末の変更を失わないよう書き換えのあとに取り直す。
+  // - 進行中の取得があった（その取得が運ぶ変更を捨てるため。#378）
+  // - 変更を送ってから（since の後に）取得が反映された。応答の行は自分の書き込みの
+  //   時点の行で、その取得が運んだより新しい書き込みを消しうる（#415, D1）
   const applyLocal = useCallback(
     (
       groupId: string | undefined,
       update: (prev: StockItem[]) => StockItem[],
+      since: number,
     ) => {
       if (groupId !== effectiveGroupIdRef.current) return;
       const pending = latestFetchRef.current > lastAppliedRef.current;
+      const fetchAppliedSince = appliedFetchCountRef.current > since;
       lastAppliedRef.current = ++latestFetchRef.current;
       setItems((prev) => withOptimisticWantToBuy(update(prev)));
-      if (!pending || !groupId) return;
+      if (!(pending || fetchAppliedSince) || !groupId) return;
       const fetchId = ++latestFetchRef.current;
       fetchStockItems(accessTokenRef.current, groupId)
         .then((data) => applyFetched(fetchId, groupId, data))
@@ -486,21 +495,36 @@ export function useStockItems(
 
   useStockItemsRealtime(handleRealtimeChange);
 
-  // 古い一覧の表示中は、手元の書き換えで通し番号を進めると裏の取り直しが捨てられ
-  // 印が消えなくなる。全件を取り直して反映する（D3）。
+  // 古い一覧の表示中は、手元の書き換えで通し番号を進めると保留中の古い表示用の
+  // 取得が捨てられ印が消えなくなる（#367 D3）。番号を進めずに応答をすぐ反映し
+  // （印は残す）、全件を取り直して待つ。変更 API は成功しているので、取り直しの
+  // 失敗は投げずに古い表示中の取得の失敗として扱う（#397 D1・D2）。
+  // since は変更を送る前の appliedFetchCountRef。古い表示中は常に取り直すので
+  // 使わない（#415, D1）。
   const applyMutation = async (
     update: (prev: StockItem[]) => StockItem[],
+    since: number,
   ): Promise<void> => {
     if (staleActiveRef.current) {
+      const groupId = effectiveGroupId;
+      // グループが切り替わると取得の effect が古い表示をやめるので、ふつうは
+      // applyLocal のグループの確認が扱う。これはその effect が流れるまでの短い
+      // 間の守り。
+      if (!groupId || groupId !== effectiveGroupIdRef.current) return;
+      setItems((prev) => withOptimisticWantToBuy(update(prev)));
       const fetchId = ++latestFetchRef.current;
-      applyFetched(
-        fetchId,
-        effectiveGroupId,
-        await fetchStockItems(accessToken, effectiveGroupId),
-      );
+      try {
+        applyFetched(
+          fetchId,
+          groupId,
+          await fetchStockItems(accessTokenRef.current, groupId),
+        );
+      } catch (err) {
+        await handleStaleRejection(err, groupId, fetchId);
+      }
       return;
     }
-    applyLocal(effectiveGroupId, update);
+    applyLocal(effectiveGroupId, update, since);
   };
 
   const handleCreate = async (
@@ -510,6 +534,8 @@ export function useStockItems(
     imageUrl: string | null,
     sourceUrl: string | null,
   ): Promise<void> => {
+    // 送る前に取る。画像の更新の前では、作成の応答を待つ間の取得を見落とす（#415, D1）。
+    const since = appliedFetchCountRef.current;
     const created = await createStockItem(
       { name, category, wantToBuy, sourceUrl: sourceUrl ?? undefined },
       accessToken,
@@ -531,7 +557,7 @@ export function useStockItems(
         imageError = err;
       }
     }
-    await applyMutation((prev) => addStockItem(prev, final));
+    await applyMutation((prev) => addStockItem(prev, final), since);
     // 商品は作られているので、画像だけの失敗は投げずに帯に出す（モーダルを閉じる）。
     if (imageError !== undefined) {
       setMutationError("商品は追加しましたが、画像を設定できませんでした");
@@ -540,6 +566,7 @@ export function useStockItems(
 
   const handleSave = async (name: string, category: string): Promise<void> => {
     if (!editingItem) return;
+    const since = appliedFetchCountRef.current;
     // 失敗は投げ直し、モーダル側で表示する（ページの error には入れない）。
     const updated = await updateStockItem(
       editingItem.id,
@@ -547,13 +574,14 @@ export function useStockItems(
       accessToken,
       effectiveGroupId,
     );
-    await applyMutation((prev) => replaceStockItem(prev, updated));
+    await applyMutation((prev) => replaceStockItem(prev, updated), since);
     setError(null);
   };
 
   const handleToggleWantToBuy = async (item: StockItem): Promise<void> => {
     if (pendingToggleIdsRef.current.has(item.id)) return;
     pendingToggleIdsRef.current.add(item.id);
+    const since = appliedFetchCountRef.current;
     optimisticWantToBuyRef.current.set(item.id, !item.wantToBuy);
     setPendingToggleIds((prev) => new Set(prev).add(item.id));
     setItems((prev) =>
@@ -568,7 +596,7 @@ export function useStockItems(
         accessToken,
         effectiveGroupId,
       );
-      await applyMutation((prev) => replaceStockItem(prev, updated));
+      await applyMutation((prev) => replaceStockItem(prev, updated), since);
       optimisticWantToBuyRef.current.delete(item.id);
       setMutationError(null);
     } catch {
@@ -608,6 +636,7 @@ export function useStockItems(
 
   const handleConfirmDelete = async (): Promise<void> => {
     if (!confirmDeleteItem) return;
+    const since = appliedFetchCountRef.current;
     try {
       await deleteStockItem(
         confirmDeleteItem.id,
@@ -615,8 +644,9 @@ export function useStockItems(
         effectiveGroupId,
       );
       setConfirmDeleteItem(null);
-      await applyMutation((prev) =>
-        removeStockItem(prev, confirmDeleteItem.id),
+      await applyMutation(
+        (prev) => removeStockItem(prev, confirmDeleteItem.id),
+        since,
       );
       setMutationError(null);
     } catch {
@@ -639,6 +669,7 @@ export function useStockItems(
 
   const handleImageSelect = async (imageUrl: string | null): Promise<void> => {
     if (!imageEditingItem) return;
+    const since = appliedFetchCountRef.current;
     try {
       const updated = await updateStockItem(
         imageEditingItem.id,
@@ -647,7 +678,7 @@ export function useStockItems(
         effectiveGroupId,
       );
       setImageEditingItem(null);
-      await applyMutation((prev) => replaceStockItem(prev, updated));
+      await applyMutation((prev) => replaceStockItem(prev, updated), since);
       setMutationError(null);
     } catch {
       setImageEditingItem(null);
