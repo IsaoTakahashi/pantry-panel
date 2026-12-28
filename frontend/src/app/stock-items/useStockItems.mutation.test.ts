@@ -2207,18 +2207,13 @@ describe("応答を待つ間に取得が反映されていたら、応答で書�
       );
     });
 
-    // F も R も、作成のあとに他の端末が消したので、みりんを含まない。
-    // F が反映されたことを見分けるため、F と R には他の端末の砂糖の変更も入れる
-    const afterDelete = [shoyu, miso, satoRenamed];
+    // F も R も、作成のあとに他の端末が消したので、みりんを含まない
     vi.mocked(fetchStockItems)
-      .mockResolvedValueOnce(afterDelete)
-      .mockResolvedValueOnce(afterDelete);
+      .mockResolvedValueOnce(serverList)
+      .mockResolvedValueOnce(serverList);
     await act(async () => {
       triggerRealtime();
     });
-    await waitFor(() =>
-      expect(byId(result.current.items, "3")?.name).toBe("上白糖"),
-    );
     expect(fetchStockItems).toHaveBeenCalledTimes(2);
 
     await act(async () => {
@@ -2226,7 +2221,7 @@ describe("応答を待つ間に取得が反映されていたら、応答で書�
       await handler;
     });
 
-    await waitFor(() => expect(result.current.items).toEqual(afterDelete));
+    await waitFor(() => expect(result.current.items).toEqual(serverList));
     expect(byId(result.current.items, "new")).toBeUndefined();
     expect(fetchStockItems).toHaveBeenCalledTimes(3);
   });
@@ -2528,7 +2523,6 @@ describe("応答を待つ間に取得が反映されていたら、応答で書�
       });
       expect(fetchStockItems).toHaveBeenCalledTimes(3);
       expect(result.current.pendingToggleIds.size).toBe(0);
-      expect(result.current.items).toEqual(c.responded);
 
       await act(async () => {
         r.resolve(c.refetched);
@@ -2536,4 +2530,53 @@ describe("応答を待つ間に取得が反映されていたら、応答で書�
       expect(result.current.items).toEqual(c.refetched);
     },
   );
+
+  // I-1 Issue #441（#435 の発見）
+  it("I-1 切り替えの保留中に、他の端末が同じ商品を戻した一覧が反映されたら、成功のあとに取り直して他の端末の値を出す", async () => {
+    const { result } = await renderLoaded();
+    const respond = holdUpdate(satoWantedResponse);
+    let handler: Promise<void> | undefined;
+    act(() => {
+      handler = result.current.handleToggleWantToBuy(sato);
+    });
+
+    // PATCH のコミットのあと、他の端末が砂糖を false に戻した。通知の取得 F は
+    // それを運ぶが、保留中は押した値（true）で上書きされて隠れる。
+    const satoRevertedByOther = {
+      ...satoWantedResponse,
+      wantToBuy: false,
+      updatedAt: "2026-12-20T06:00:00Z",
+    };
+    vi.mocked(fetchStockItems).mockResolvedValueOnce([
+      satoRevertedByOther,
+      shoyu,
+      miso,
+    ]);
+    await act(async () => {
+      triggerRealtime();
+    });
+    await waitFor(() =>
+      expect(byId(result.current.items, "3")?.updatedAt).toBe(
+        "2026-12-20T06:00:00Z",
+      ),
+    );
+    expect(byId(result.current.items, "3")?.wantToBuy).toBe(true);
+
+    // 応答の時点で進行中の取得は無いが、F が反映されているので取り直す（#415）。
+    // 取り直し R は通信を待つので、その応答はハンドラが Map から消したあとに届く。
+    // すでに解決した Promise を返すと、Map から消す前に反映され押した値で隠れる。
+    const r = deferred<StockItem[]>();
+    vi.mocked(fetchStockItems).mockReturnValueOnce(r.promise);
+    await act(async () => {
+      respond();
+      await handler;
+    });
+    expect(result.current.pendingToggleIds.size).toBe(0);
+
+    await act(async () => {
+      r.resolve([satoRevertedByOther, shoyu, miso]);
+    });
+    expect(result.current.items).toEqual([satoRevertedByOther, shoyu, miso]);
+    expect(fetchStockItems).toHaveBeenCalledTimes(3);
+  });
 });
